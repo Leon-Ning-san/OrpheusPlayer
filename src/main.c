@@ -33,13 +33,25 @@ extern const unsigned char poster_end[];
 #define MAX_TRACKS  8192
 #define FADE_DUR    0.16f
 
-// 严格固定各尺寸封面缓冲区边长，彻底杜绝步长错位导致左上角图标/封面撕裂
+// 严格固定各尺寸封面缓冲区边长（Onyx Chapters 16:9 宽画幅海报比例）
 #define LOGO_SZ       30
-#define MINI_ART_SZ   42
+#define MINI_ART_W    78
+#define MINI_ART_H    44
+#define MINI_ART_SZ   44
+#define THUMB_W       88
+#define THUMB_H       50
 #define THUMB_SZ      50
+#define POD_ART_W     96
+#define POD_ART_H     54
 #define POD_ART_SZ    86
+#define COVER_PORT_W  296
+#define COVER_PORT_H  166
 #define COVER_PORT_SZ 184
+#define COVER_LAND_W  368
+#define COVER_LAND_H  207
 #define COVER_LAND_SZ 236
+#define COVER_SRC_W   384
+#define COVER_SRC_H   216
 #define COVER_SRC_SZ  320
 
 // ---------- 播放模式 ----------
@@ -99,24 +111,25 @@ static void update_layout(void) {
         W_RO = 198;
         W_RI = 74;
     } else {
-        LCD_X = 24; LCD_Y = 22; LCD_W = 820; LCD_H = 676;
-        L_X0 = LCD_X + 16;
-        L_X1 = LCD_X + LCD_W - 16;
-        L_TOP = LCD_Y + 64;
+        LCD_X = 20; LCD_Y = 18; LCD_W = 824; LCD_H = 684;
+        L_X0 = LCD_X + 8;
+        L_X1 = LCD_X + LCD_W - 12;
+        L_TOP = LCD_Y + 96;
         L_ROW = 64;
-        L_CARD_H = 56;
-        L_TITLE = 18;
-        L_ART = 13;
-        W_CX = 1061;
-        W_CY = 342;
-        W_RO = 152;
-        W_RI = 58;
+        L_CARD_H = 58;
+        L_TITLE = 16;
+        L_ART = 11;
+        W_CX = 1060;
+        W_CY = 348;
+        W_RO = 144;
+        W_RI = 54;
     }
 }
 
 static int list_bottom_y(void) {
     if (be_is_desktop()) return LCD_Y + LCD_H - 12;
-    return LCD_Y + LCD_H - ((portrait() && be_is_desktop()) ? 116 : 68);
+    if (!portrait()) return LCD_Y + LCD_H - 8; /* 横屏右侧已有 Hue Card 播控台，左侧曲库全高展开 */
+    return LCD_Y + LCD_H - 72;
 }
 
 static int list_area_h(void) {
@@ -263,7 +276,7 @@ static void show_toast(const char* s) {
 
 // 进度条与封面触摸区
 static int ui_px0, ui_px1, ui_py;
-static int ui_cover_x, ui_cover_y, ui_cover_sz;
+static int ui_cover_x, ui_cover_y, ui_cover_sz, ui_cover_w, ui_cover_h;
 
 // 触摸与 Click Wheel 状态
 static TouchInfo touch_now;
@@ -287,7 +300,7 @@ static char search_q[128] = "";
 static int fav_count = 0;
 
 typedef struct { int x, y, w, h; } Rect;
-static Rect rc_tab_all, rc_tab_fav, rc_btn_rescan, rc_btn_mode, rc_btn_full;
+static Rect rc_tab_all, rc_tab_fav, rc_btn_rescan, rc_btn_mode, rc_btn_full, rc_p_vol_sld;
 static Rect rc_pod_card, rc_mini_bar, rc_empty_rescan, rc_p_back, rc_btn_fav_p;
 static Rect rc_btn_vol, rc_btn_ori, rc_btn_search, rc_btn_theme, rc_btn_diag, rc_btn_exit;
 static Rect rc_vol_box, rc_vol_minus, rc_vol_plus, rc_vol_mute, rc_vol_close;
@@ -774,9 +787,13 @@ static void icon_back_arrow(Canvas* c, int x, int y, int s, uint32_t col) {
     fill_tri_aa(c, x + s * 2 / 3, y + 2, x + s * 2 / 3, y + s - 2, x + 2, y + s / 2, col);
 }
 
-static void make_default_art(uint32_t* dst, int n, const char* seed) {
+static void make_default_poster(uint32_t* dst, int w, int h, const char* seed) {
     int hue = onyx_hue_from_key(seed);
-    onyx_render_poster(dst, n, n, hue);
+    onyx_render_poster(dst, w, h, hue);
+}
+
+static void make_default_art(uint32_t* dst, int n, const char* seed) {
+    make_default_poster(dst, n, n, seed);
 }
 
 // Apple Music 风格柔和封面流体光晕（渲染到全屏播放 / 桌面英雄卡片内部）
@@ -812,21 +829,21 @@ static void rebuild_lcd_ambient(void) {
 static void build_poster_thumbs(void) {
     size_t poster_len = (size_t)(poster_end - poster_start);
     logo_img    = (uint32_t*)calloc(LOGO_SZ * LOGO_SZ, 4);
-    poster_mini = (uint32_t*)calloc(MINI_ART_SZ * MINI_ART_SZ, 4);
-    poster_thm  = (uint32_t*)calloc(THUMB_SZ * THUMB_SZ, 4);
-    poster_pod  = (uint32_t*)calloc(POD_ART_SZ * POD_ART_SZ, 4);
+    poster_mini = (uint32_t*)calloc(MINI_ART_W * MINI_ART_H, 4);
+    poster_thm  = (uint32_t*)calloc(THUMB_W * THUMB_H, 4);
+    poster_pod  = (uint32_t*)calloc(POD_ART_W * POD_ART_H, 4);
 
     if (poster_len >= 320 * 320 * 4) {
         const uint32_t* src = (const uint32_t*)poster_start;
-        if (logo_img)    resample_cover_square(src, 320, 320, logo_img,    LOGO_SZ,     0);
-        if (poster_mini) resample_cover_square(src, 320, 320, poster_mini, MINI_ART_SZ, 1);
-        if (poster_thm)  resample_cover_square(src, 320, 320, poster_thm,  THUMB_SZ,    1);
-        if (poster_pod)  resample_cover_square(src, 320, 320, poster_pod,  POD_ART_SZ,  1);
+        if (logo_img)    resample_cover_square(src, 320, 320, logo_img, LOGO_SZ, 0);
+        if (poster_mini) onyx_fit_16x9(src, 320, 320, poster_mini, MINI_ART_W, MINI_ART_H, 1);
+        if (poster_thm)  onyx_fit_16x9(src, 320, 320, poster_thm,  THUMB_W,    THUMB_H,    1);
+        if (poster_pod)  onyx_fit_16x9(src, 320, 320, poster_pod,  POD_ART_W,  POD_ART_H,  1);
     } else {
-        if (logo_img)    make_default_art(logo_img,    LOGO_SZ,     "OrpheusLogo");
-        if (poster_mini) make_default_art(poster_mini, MINI_ART_SZ, "OrpheusMini");
-        if (poster_thm)  make_default_art(poster_thm,  THUMB_SZ,    "OrpheusThumb");
-        if (poster_pod)  make_default_art(poster_pod,  POD_ART_SZ,  "OrpheusPod");
+        if (logo_img)    make_default_art(logo_img, LOGO_SZ, "OrpheusLogo");
+        if (poster_mini) make_default_poster(poster_mini, MINI_ART_W, MINI_ART_H, "OrpheusMini");
+        if (poster_thm)  make_default_poster(poster_thm,  THUMB_W,    THUMB_H,    "OrpheusThumb");
+        if (poster_pod)  make_default_poster(poster_pod,  POD_ART_W,  POD_ART_H,  "OrpheusPod");
     }
 }
 
@@ -1017,21 +1034,21 @@ static void ensure_track_meta(int idx, int full_scan) {
     t->meta_state = 1;
     loaded_thumbs++;
 
-    if (!t->thumb)     t->thumb     = (uint32_t*)calloc(THUMB_SZ * THUMB_SZ, 4);
-    if (!t->thumb_pod) t->thumb_pod = (uint32_t*)calloc(POD_ART_SZ * POD_ART_SZ, 4);
+    if (!t->thumb)     t->thumb     = (uint32_t*)calloc(THUMB_W * THUMB_H, 4);
+    if (!t->thumb_pod) t->thumb_pod = (uint32_t*)calloc(POD_ART_W * POD_ART_H, 4);
 
     if (full_scan) meta_load(t->path, &t->meta);
     else meta_load_quick(t->path, &t->meta);
 
     if (t->meta.art && t->meta.art_w > 8 && t->meta.art_h > 8) {
         if (t->thumb)
-            resample_cover_square((const uint32_t*)t->meta.art, t->meta.art_w, t->meta.art_h, t->thumb, THUMB_SZ, 1);
+            onyx_fit_16x9((const uint32_t*)t->meta.art, t->meta.art_w, t->meta.art_h, t->thumb, THUMB_W, THUMB_H, 1);
         if (t->thumb_pod)
-            resample_cover_square((const uint32_t*)t->meta.art, t->meta.art_w, t->meta.art_h, t->thumb_pod, POD_ART_SZ, 1);
+            onyx_fit_16x9((const uint32_t*)t->meta.art, t->meta.art_w, t->meta.art_h, t->thumb_pod, POD_ART_W, POD_ART_H, 1);
         meta_release_art(&t->meta);
     } else {
-        if (t->thumb) make_default_art(t->thumb, THUMB_SZ, t->path);
-        if (t->thumb_pod) make_default_art(t->thumb_pod, POD_ART_SZ, t->path);
+        if (t->thumb)     make_default_poster(t->thumb,     THUMB_W,   THUMB_H,   t->path);
+        if (t->thumb_pod) make_default_poster(t->thumb_pod, POD_ART_W, POD_ART_H, t->path);
     }
 }
 
@@ -1107,14 +1124,13 @@ static int pick_prev(int cur) {
 
 static void sync_player_covers(void) {
     if (!cover_src) return;
-    if (!cover_land) cover_land = (uint32_t*)calloc(COVER_LAND_SZ * COVER_LAND_SZ, 4);
-    if (!cover_port) cover_port = (uint32_t*)calloc(COVER_PORT_SZ * COVER_PORT_SZ, 4);
-    if (!cover_mini) cover_mini = (uint32_t*)calloc(MINI_ART_SZ * MINI_ART_SZ, 4);
-    if (cover_land) resample_cover_square(cover_src, COVER_SRC_SZ, COVER_SRC_SZ, cover_land, COVER_LAND_SZ, 1);
-    if (cover_port) resample_cover_square(cover_src, COVER_SRC_SZ, COVER_SRC_SZ, cover_port, COVER_PORT_SZ, 1);
-    if (cover_mini) resample_cover_square(cover_src, COVER_SRC_SZ, COVER_SRC_SZ, cover_mini, MINI_ART_SZ, 1);
+    if (!cover_land) cover_land = (uint32_t*)calloc(COVER_LAND_W * COVER_LAND_H, 4);
+    if (!cover_port) cover_port = (uint32_t*)calloc(COVER_PORT_W * COVER_PORT_H, 4);
+    if (!cover_mini) cover_mini = (uint32_t*)calloc(MINI_ART_W * MINI_ART_H, 4);
+    if (cover_land) onyx_fit_16x9(cover_src, COVER_SRC_W, COVER_SRC_H, cover_land, COVER_LAND_W, COVER_LAND_H, 1);
+    if (cover_port) onyx_fit_16x9(cover_src, COVER_SRC_W, COVER_SRC_H, cover_port, COVER_PORT_W, COVER_PORT_H, 1);
+    if (cover_mini) onyx_fit_16x9(cover_src, COVER_SRC_W, COVER_SRC_H, cover_mini, MINI_ART_W, MINI_ART_H, 1);
     cover_ready = 1;
-    rebuild_lcd_ambient();
 }
 
 static void load_track(int idx) {
@@ -1138,14 +1154,12 @@ static void load_track(int idx) {
     else p_artist[0] = 0;
     track_format_tag(tracks[idx].path, p_fmt, sizeof(p_fmt));
 
-    if (!cover_src) cover_src = (uint32_t*)calloc((size_t)COVER_SRC_SZ * COVER_SRC_SZ, 4);
+    if (!cover_src) cover_src = (uint32_t*)calloc((size_t)COVER_SRC_W * COVER_SRC_H, 4);
     if (cover_src) {
         if (meta.art && meta.art_w > 8 && meta.art_h > 8) {
-            resample_cover_square((const uint32_t*)meta.art, meta.art_w, meta.art_h, cover_src, COVER_SRC_SZ, 1);
-        } else if ((size_t)(poster_end - poster_start) >= 320 * 320 * 4) {
-            resample_cover_square((const uint32_t*)poster_start, 320, 320, cover_src, COVER_SRC_SZ, 1);
+            onyx_fit_16x9((const uint32_t*)meta.art, meta.art_w, meta.art_h, cover_src, COVER_SRC_W, COVER_SRC_H, 1);
         } else {
-            make_default_art(cover_src, COVER_SRC_SZ, tracks[idx].path);
+            make_default_poster(cover_src, COVER_SRC_W, COVER_SRC_H, tracks[idx].path);
         }
         sync_player_covers();
     }
@@ -1894,10 +1908,25 @@ static void handle_touch_player(TouchInfo* t) {
     int x = t->x, y = t->y;
     if (handle_common_touch(x, y)) return;
 
-    if (in_rc(x, y, rc_p_back) || in_rc(x, y, rc_pod_card)) {
+    if (in_rc(x, y, rc_p_back)) {
         switch_page(UI_LIST);
         sel = playing_idx >= 0 ? playing_idx : sel;
         rebuild_visible();
+        return;
+    }
+    if (in_rc(x, y, rc_pod_card)) {
+        if (ntracks > 1) step_track_dir(1);
+        else {
+            switch_page(UI_LIST);
+            sel = playing_idx >= 0 ? playing_idx : sel;
+            rebuild_visible();
+        }
+        return;
+    }
+    if (rc_p_vol_sld.w > 40 && in_rc(x, y, rc_p_vol_sld)) {
+        float frac = (float)(x - (rc_p_vol_sld.x + 28)) / (float)(rc_p_vol_sld.w - 56);
+        audio_set_volume(clampf(frac, 0.0f, 1.0f));
+        save_settings();
         return;
     }
     if (in_rc(x, y, rc_btn_fav_p)) {
@@ -1915,7 +1944,7 @@ static void handle_touch_player(TouchInfo* t) {
         }
         return;
     }
-    if (in_rect(x, y, ui_cover_x, ui_cover_y, ui_cover_sz, ui_cover_sz)) {
+    if (ui_cover_w > 0 && ui_cover_h > 0 && in_rect(x, y, ui_cover_x, ui_cover_y, ui_cover_w, ui_cover_h)) {
         if (audio_paused()) audio_resume(); else audio_pause();
     }
 }
@@ -2024,52 +2053,88 @@ static void draw_hardware_controls(void) {
     const char* sr_lbl = (view == VIEW_SEARCH && search_q[0]) ? "清除搜索" : "搜索";
 
     if (!portrait()) {
-        // 横屏右上：Onyx Chapters 抬升 Now 卡片（#17171A，无阴影无描边）
-        int px = 866, py = 22, pw = 390, ph = 134;
-        fill_round_rect_aa(screen, px, py, pw, ph, ONYX_R_TILE, C_SURFACE);
+        /* Switch 1280x720 横屏右侧控制台（400pt 宽）：
+         *   列表页：Onyx Short Hue Card（当前曲目主色渐变 + 分段条 + 全屏胶囊，不再与左侧重复）
+         *   播放页：Onyx Up Next 队列预览卡片（下一首 16:9 海报 + 计数胶囊，点击直跳下一首） */
+        int px = 860, py = 18, pw = 400, ph = 162;
         rc_pod_card = (Rect){ px, py, pw, ph };
+        const OnyxPalette pal = onyx_palette(cur_theme == THEME_ONYX_LIGHT);
 
-        if (playing_idx >= 0) {
-            const uint32_t* pimg = tracks[playing_idx].thumb_pod ? tracks[playing_idx].thumb_pod : poster_pod;
-            if (pimg) blit_rgb_round(screen, px + 16, py + 24, pimg, POD_ART_SZ, POD_ART_SZ, 18);
+        if (ui_state == UI_PLAYER) {
+            fill_round_rect_aa(screen, px, py, pw, ph, ONYX_R_STAGE, C_SURFACE);
+            draw_text_bold(screen, font, ONYX_FS_CAPS, px + 16, py + 14, C_TXT3, "UP NEXT · QUEUE");
+            int rem = nvisible > 1 ? (nvisible - 1) : 0;
+            char rem_s[16];
+            snprintf(rem_s, sizeof(rem_s), "+%d", rem);
+            onyx_draw_count_pill(screen, font, px + pw - 58, py + 10, 42, 26, rem_s, &pal);
 
-            const char* badge = (ui_state == UI_PLAYER)
-                ? "点击返回曲库 [X]"
-                : (audio_paused() ? "已暂停 · 点此全屏 [X]" : "播放中 · 点此全屏 [X]");
-            draw_text(screen, font, 12, px + 116, py + 22, C_TONAL_TXT, badge);
-            draw_text_max(screen, font, 18, px + 116, py + 44, C_TXT, p_title, pw - 132);
-            draw_text_max(screen, font, 13, px + 116, py + 72, C_TXT2, p_artist[0] ? p_artist : p_fmt, pw - 132);
-
-            // 迷你实时单行歌词或进度时间
-            double pos = audio_position(), dur = audio_duration();
-            if (lyr && lyr->n > 0) {
-                int act = lyr->unsynced
-                    ? (dur > 0.0 && lyr->n > 1 ? (int)((pos / dur) * (double)(lyr->n - 1)) : 0)
-                    : lyrics_index(lyr, pos);
-                if (act < 0) act = 0;
-                if (act >= lyr->n) act = lyr->n - 1;
-                draw_text_max(screen, font, 13, px + 116, py + 96, C_ACCENT, lyr->lines[act].text, pw - 132);
-            } else if (lyrics_online_busy(g_lyr_req_id)) {
-                draw_text_max(screen, font, 13, px + 116, py + 96, C_TONAL_TXT, "正在在线匹配歌词…", pw - 132);
+            int nxt = (ntracks > 1 && playing_idx >= 0) ? pick_next(playing_idx, 1) : -1;
+            if (nxt >= 0 && nxt < ntracks) {
+                if (!tracks[nxt].meta_state) ensure_track_meta(nxt, 0);
+                const uint32_t* nimg = tracks[nxt].thumb_pod ? tracks[nxt].thumb_pod : poster_pod;
+                if (nimg) blit_rgb_round(screen, px + 16, py + 48, nimg, POD_ART_W, POD_ART_H, ONYX_R_THUMB);
+                char nb[256];
+                basename_no_ext(tracks[nxt].path, nb, sizeof(nb));
+                const char* nttl = tracks[nxt].meta.title[0] ? tracks[nxt].meta.title : nb;
+                const char* nart = tracks[nxt].meta.artist[0] ? tracks[nxt].meta.artist : "UNKNOWN ARTIST";
+                draw_text_max_bold(screen, font, 16.0f, px + 124, py + 52, C_TXT, nttl, pw - 140);
+                draw_text_max_bold(screen, font, ONYX_FS_CAPS, px + 124, py + 78, C_TXT3, nart, pw - 140);
+                char nfmt[12];
+                track_format_tag(tracks[nxt].path, nfmt, sizeof(nfmt));
+                draw_text_bold(screen, font, 11.5f, px + 124, py + 96, C_TXT2, nfmt);
             } else {
-                char t1[16], t2[16], tm[48];
-                fmt_time(pos, t1, sizeof(t1));
-                fmt_time(dur, t2, sizeof(t2));
-                snprintf(tm, sizeof(tm), "%s / %s · %s", t1, t2, mode_short[play_mode]);
-                draw_text(screen, font, 13, px + 116, py + 96, C_TXT3, tm);
+                draw_text_bold(screen, font, 15.0f, px + 16, py + 66, C_TXT2, "队列仅此一首");
             }
+            draw_text(screen, font, 12.0f, px + 16, py + ph - 30, C_TXT3, "点击卡片切至下一首 · [X] 返回曲库");
+        } else if (playing_idx >= 0) {
+            int hue = onyx_hue_from_key(tracks[playing_idx].path);
+            onyx_draw_hue_card(screen, px, py, pw, ph, ONYX_R_STAGE, hue);
+
+            const char* st = audio_paused() ? "PAUSED" : "NOW PLAYING";
+            draw_text_bold(screen, font, ONYX_FS_CAPS, px + 16, py + 14,
+                           onyx_with_a(ONYX_COL_WHITE, ONYX_HUE_LABEL_A), st);
+
+            const uint32_t* pimg = tracks[playing_idx].thumb_pod ? tracks[playing_idx].thumb_pod : poster_pod;
+            if (pimg) blit_rgb_round(screen, px + pw - 16 - POD_ART_W, py + 14, pimg, POD_ART_W, POD_ART_H, ONYX_R_THUMB);
+
+            draw_text_max_bold(screen, font, 21.0f, px + 16, py + 34, ONYX_COL_WHITE, p_title, pw - 134);
+            char facts[160];
+            snprintf(facts, sizeof(facts), "%s · %s · %s",
+                     p_artist[0] ? p_artist : "Local Audio", p_fmt, mode_short[play_mode]);
+            draw_text_max(screen, font, 12.5f, px + 16, py + 64,
+                          onyx_with_a(ONYX_COL_WHITE, ONYX_HUE_SUB_A), facts, pw - 134);
+
+            double pos = audio_position(), dur = audio_duration();
+            float frac = (dur > 0.0) ? clampf((float)(pos / dur), 0.0f, 1.0f) : 0.0f;
+            onyx_draw_notched_rail(screen, px + 16, py + 96, pw - 32,
+                                   ONYX_MINI_RAIL_H, ONYX_MINI_RAIL_GAP, 6, NULL, frac, 0,
+                                   ONYX_COL_WHITE, COL(0, 0, 0, 96));
+
+            /* White 38pt Capsule CTA ("全屏播放 [X]") + elapsed/total right-aligned */
+            fill_round_rect_aa(screen, px + 16, py + 112, 146, 36, 18, ONYX_COL_WHITE);
+            draw_text_centered_bold(screen, font, 13.5f, px + 16, px + 162, py + 121, ONYX_COL_ON_WHITE, "全屏播放 [X]");
+            char t1[16], t2[16], tm[40];
+            fmt_time(pos, t1, sizeof(t1));
+            fmt_time(dur, t2, sizeof(t2));
+            snprintf(tm, sizeof(tm), "%s / %s", t1, t2);
+            draw_text_right_bold(screen, font, 12.0f, px + pw - 16, py + 123,
+                                 onyx_with_a(ONYX_COL_WHITE, ONYX_HUE_SUB_A), tm);
         } else {
-            if (poster_pod) blit_rgb_round(screen, px + 16, py + 24, poster_pod, POD_ART_SZ, POD_ART_SZ, 18);
-            draw_text(screen, font, 18, px + 116, py + 34, C_TXT, "Orpheus");
-            draw_text(screen, font, 13, px + 116, py + 62, C_TXT2, "A 就地播放 · X 全屏歌词");
-            draw_text(screen, font, 12, px + 116, py + 88, C_TXT3, "Y 切换竖屏 · 左方向键切歌");
+            onyx_draw_hue_card(screen, px, py, pw, ph, ONYX_R_STAGE, ONYX_HUE_VERMILION);
+            draw_text_bold(screen, font, ONYX_FS_CAPS, px + 16, py + 16,
+                           onyx_with_a(ONYX_COL_WHITE, ONYX_HUE_LABEL_A), "ORPHEUS · SWITCH");
+            draw_text_bold(screen, font, 24.0f, px + 16, py + 38, ONYX_COL_WHITE, "Onyx Chapters");
+            draw_text(screen, font, 13.0f, px + 16, py + 72,
+                      onyx_with_a(ONYX_COL_WHITE, ONYX_HUE_SUB_A), "A 播放曲目 · X 进入全屏 · Y 切换竖屏");
+            fill_round_rect_aa(screen, px + 16, py + 110, 144, 36, 18, ONYX_COL_WHITE);
+            draw_text_centered_bold(screen, font, 13.5f, px + 16, px + 160, py + 119, ONYX_COL_ON_WHITE, "开始播放 [A]");
         }
 
         draw_click_wheel();
 
-        // 右下 3x2 全触控胶囊矩阵（无手柄也可完成音量/旋转/搜索/主题/自检/退出）
-        int gx = 866, bw = 124, gap = 9, bh = 42;
-        int r1y = 528, r2y = 580;
+        /* 右下 3x2 Onyx Rounded-Square Keys (13pt 圆角) */
+        int gx = 860, bw = 128, gap = 8, bh = 44;
+        int r1y = 516, r2y = 568;
         rc_btn_vol    = draw_m3_pill_fixed(gx,                r1y, bw, bh, 13.5f, vol_lbl, show_vol_panel, 0);
         rc_btn_ori    = draw_m3_pill_fixed(gx + bw + gap,     r1y, bw, bh, 13.5f, "竖屏 [Y]", 0, 0);
         rc_btn_search = draw_m3_pill_fixed(gx + 2*(bw + gap), r1y, bw, bh, 13.5f, sr_lbl, view == VIEW_SEARCH, 0);
@@ -2078,7 +2143,7 @@ static void draw_hardware_controls(void) {
         rc_btn_diag   = draw_m3_pill_fixed(gx + bw + gap,     r2y, bw, bh, 13.5f, "自检", show_diag, 0);
         rc_btn_exit   = draw_m3_pill_fixed(gx + 2*(bw + gap), r2y, bw, bh, 13.5f, "退出", 0, 1);
 
-        draw_text_centered(screen, font, 12, gx, gx + 390, 642, C_TXT3,
+        draw_text_centered(screen, font, 12, gx, gx + 400, 632, C_TXT3,
                            "滑转盘选曲/调音量 · A播放 · X全屏 · 左方向键切歌");
     } else {
         // 竖屏下半部：顶部 3 枚触控胶囊 + 居中乔布斯 Click Wheel + 底部 3 枚触控胶囊
@@ -2113,30 +2178,30 @@ static void draw_list(void) {
     if (view == VIEW_FAVORITE) hdr_t = "Orpheus · 喜欢";
     else if (view == VIEW_SEARCH && search_q[0]) hdr_t = "Orpheus · 搜索";
 
-    draw_lcd_shell(hdr_t, portrait() ? hdr_sub : "", 0);
+    draw_lcd_shell(hdr_t, hdr_sub, 0);
 
     int list_bot = list_bottom_y();
     int cardw = L_X1 - L_X0;
     rc_empty_rescan = (Rect){ 0, 0, 0, 0 };
 
-    // 视窗顶部 Material You 色调胶囊栏
+    /* 独立筛选胶囊行（与顶栏 Orpheus 标题彻底分行，绝不重叠） */
     char all_l[32], fav_l[32];
     snprintf(all_l, sizeof(all_l), "全部 %d", ntracks);
     snprintf(fav_l, sizeof(fav_l), "喜欢 %d", fav_count);
 
     const char* bg_lbl = g_bg_available ? (bg_auto_handoff ? "后台:开" : "后台:关") : "后台听歌";
     if (!portrait()) {
-        int tx = LCD_X + 144, ty = LCD_Y + 12;
-        draw_m3_tab(&rc_tab_all, tx, ty, 30, 13.0f, all_l, view == VIEW_HOME, 0);
-        tx += rc_tab_all.w + 6;
-        draw_m3_tab(&rc_tab_fav, tx, ty, 30, 13.0f, fav_l, view == VIEW_FAVORITE, 0);
-        tx += rc_tab_fav.w + 6;
-        draw_m3_tab(&rc_btn_rescan, tx, ty, 30, 13.0f, "扫描", 0, 0);
-        tx += rc_btn_rescan.w + 6;
-        draw_m3_tab(&rc_btn_mode, tx, ty, 30, 13.0f, mode_short[play_mode], play_mode != MODE_LOOP_ALL, 0);
-        tx += rc_btn_mode.w + 6;
-        draw_m3_tab(&rc_btn_bg, tx, ty, 30, 13.0f, bg_lbl, g_bg_available && bg_auto_handoff, 0);
-        draw_m3_tab(&rc_btn_full, LCD_X + LCD_W - 106, ty, 30, 13.0f, "全屏 [X]", 0, 1);
+        int sy = LCD_Y + 52, tx = LCD_X + 14;
+        draw_m3_tab(&rc_tab_all, tx, sy, 32, 13.0f, all_l, view == VIEW_HOME, 0);
+        tx += rc_tab_all.w + 8;
+        draw_m3_tab(&rc_tab_fav, tx, sy, 32, 13.0f, fav_l, view == VIEW_FAVORITE, 0);
+        tx += rc_tab_fav.w + 8;
+        draw_m3_tab(&rc_btn_rescan, tx, sy, 32, 13.0f, "扫描", 0, 0);
+        tx += rc_btn_rescan.w + 8;
+        draw_m3_tab(&rc_btn_mode, tx, sy, 32, 13.0f, mode_short[play_mode], play_mode != MODE_LOOP_ALL, 0);
+        tx += rc_btn_mode.w + 8;
+        draw_m3_tab(&rc_btn_bg, tx, sy, 32, 13.0f, bg_lbl, g_bg_available && bg_auto_handoff, 0);
+        rc_btn_full = (Rect){ 0, 0, 0, 0 }; /* 右侧 Hue Card 已有全屏按钮，顶栏保持极简 */
     } else {
         draw_m3_tab(&rc_btn_full, LCD_X + LCD_W - 170, LCD_Y + 13, 28, 13.0f, "全屏 [X]", 0, 1);
         int sy = LCD_Y + 52, tx = LCD_X + 16;
@@ -2204,41 +2269,39 @@ static void draw_list(void) {
             if (is_playing || is_sel || is_press) {
                 fill_round_rect_aa(screen, L_X0, cy0, cardw - 10, ch, ONYX_R_ROW, C_SURFACE);
             }
-            if (is_playing) {
-                fill_round_rect_aa(screen, L_X0 + 7, cy0 + ch / 2 - 11, 3, 22, 1, C_ACCENT);
-            }
 
-            int tx = L_X0 + 16;
-            int ty = cy0 + (ch - THUMB_SZ) / 2;
+            int tx = L_X0 + 12;
+            int ty = cy0 + (ch - THUMB_H) / 2;
             if (tracks[idx].thumb)
-                blit_rgb_round(screen, tx, ty, tracks[idx].thumb, THUMB_SZ, THUMB_SZ, 12);
+                blit_rgb_round(screen, tx, ty, tracks[idx].thumb, THUMB_W, THUMB_H, ONYX_R_THUMB);
 
             char nm[256];
             basename_no_ext(tracks[idx].path, nm, sizeof(nm));
             const char* ttl = tracks[idx].meta.title[0] ? tracks[idx].meta.title : nm;
-            const char* art = tracks[idx].meta.artist[0] ? tracks[idx].meta.artist : "未知艺术家";
+            const char* art = tracks[idx].meta.artist[0] ? tracks[idx].meta.artist : "UNKNOWN ARTIST";
 
-            uint32_t tc = is_playing ? C_TONAL_TXT : C_TXT;
-            uint32_t sc = is_playing ? C_TONAL_TXT : C_TXT3;
+            uint32_t tc = is_playing ? C_TXT : (is_sel ? C_TXT : C_TXT2);
+            uint32_t sc = C_TXT3;
 
-            int txtx = tx + THUMB_SZ + 14;
-            int right_res = 64 + (is_playing ? 64 : 0);
+            int txtx = tx + THUMB_W + 14;
+            int right_res = 64 + (is_playing ? 76 : 0);
             int maxw = (L_X0 + cardw - 10) - txtx - right_res;
             if (maxw < 80) maxw = 80;
 
-            int block = L_TITLE + 4 + L_ART;
+            int block = L_TITLE + 6 + L_ART;
             int ty2 = cy0 + (ch - block) / 2 - 1;
-            draw_text_max(screen, font, (float)L_TITLE, txtx, ty2, tc, ttl, maxw);
+            draw_text_max_bold(screen, font, (float)L_TITLE, txtx, ty2, tc, ttl, maxw);
 
             char fmt[12];
             track_format_tag(tracks[idx].path, fmt, sizeof(fmt));
             char subline[300];
             snprintf(subline, sizeof(subline), "%s · %s", fmt, art);
-            draw_text_max(screen, font, (float)L_ART, txtx, ty2 + L_TITLE + 4, sc, subline, maxw);
+            draw_text_max_bold(screen, font, (float)L_ART, txtx, ty2 + L_TITLE + 6, sc, subline, maxw);
 
             if (is_playing) {
-                const char* st_tag = audio_paused() ? "已暂停" : "播放中";
-                draw_text_right(screen, font, 12.5f, L_X1 - 58, cy0 + (ch - 13) / 2, C_ACCENT, st_tag);
+                const OnyxPalette pal = onyx_palette(cur_theme == THEME_ONYX_LIGHT);
+                const char* st_tag = audio_paused() ? "Paused" : "Playing";
+                onyx_draw_pill_tag(screen, font, L_X1 - 116, cy0 + (ch - 18) / 2, st_tag, &pal);
             }
 
             int hx = L_X1 - 44;
@@ -2259,94 +2322,52 @@ static void draw_list(void) {
         canvas_reset_clip(screen);
     }
 
-    // 底部 Onyx Chapters Now Bar（#17171A 抬升条 + 3pt 分段 Notched Rail）
+    /* 仅竖屏绘制底部 Now Bar（横屏右侧已配备 Hue Card，绝不重复） */
     int desk_port = (portrait() && be_is_desktop());
-    int dock_h = desk_port ? 106 : 54;
-    fill_round_rect_aa(screen, LCD_X + 12, list_bot + 4, LCD_W - 24, dock_h, ONYX_R_NOW_BAR, C_SURFACE);
-    rc_mini_bar = (Rect){ LCD_X + 12, list_bot + 4, LCD_W - 24, dock_h };
+    if (!portrait() && !be_is_desktop()) {
+        rc_mini_bar = (Rect){ 0, 0, 0, 0 };
+    } else {
+        int dock_h = desk_port ? 106 : 62;
+        fill_round_rect_aa(screen, LCD_X + 12, list_bot + 4, LCD_W - 24, dock_h, ONYX_R_NOW_BAR, C_SURFACE);
+        rc_mini_bar = (Rect){ LCD_X + 12, list_bot + 4, LCD_W - 24, dock_h };
 
-    if (playing_idx >= 0) {
-        const uint32_t* mimg = cover_mini ? cover_mini : poster_mini;
-        if (mimg) blit_rgb_round(screen, LCD_X + 20, list_bot + 10, mimg, MINI_ART_SZ, MINI_ART_SZ, 10);
+        if (playing_idx >= 0) {
+            const uint32_t* mimg = cover_mini ? cover_mini : poster_mini;
+            if (mimg) blit_rgb_round(screen, LCD_X + 20, list_bot + 10, mimg, MINI_ART_W, MINI_ART_H, ONYX_R_THUMB_SM);
 
-        double pos = audio_position(), dur = audio_duration();
-        float p = (dur > 0.0) ? clampf((float)(pos / dur), 0.0f, 1.0f) : 0.0f;
+            double pos = audio_position(), dur = audio_duration();
+            float p = (dur > 0.0) ? clampf((float)(pos / dur), 0.0f, 1.0f) : 0.0f;
+            int info_x = LCD_X + 20 + MINI_ART_W + 12;
 
-        if (desk_port) {
-            draw_text_max(screen, font, 14.5f, LCD_X + 72, list_bot + 11, C_TXT, p_title, LCD_W - 210);
-            char sub[320];
-            snprintf(sub, sizeof(sub), "%s · %s", audio_paused() ? "已暂停" : p_fmt,
-                     p_artist[0] ? p_artist : "未知艺术家");
-            draw_text_max(screen, font, 12.0f, LCD_X + 72, list_bot + 30, C_TXT2, sub, LCD_W - 210);
+            onyx_draw_notched_rail(screen, LCD_X + 22, list_bot + dock_h - 6, LCD_W - 44,
+                                   ONYX_MINI_RAIL_H, ONYX_MINI_RAIL_GAP, 6, NULL, dur > 0.0 ? p : 0.0f, 0,
+                                   C_ACCENT, C_TRACK_BG);
 
-            fill_round_rect_aa(screen, LCD_X + LCD_W - 114, list_bot + 16, 90, 30, 15, C_TONAL_BG);
-            draw_text_centered(screen, font, 12.5f, LCD_X + LCD_W - 114, LCD_X + LCD_W - 24, list_bot + 24,
-                               C_TONAL_TXT, "歌词全屏");
-
-            if (dur > 0.0) {
-                onyx_draw_notched_rail(screen, LCD_X + 22, list_bot + 57, (LCD_W - 44),
-                                       ONYX_MINI_RAIL_H, ONYX_MINI_RAIL_GAP, 6, NULL, p, 0, C_ACCENT, C_TRACK_BG);
-            } else {
-                onyx_draw_notched_rail(screen, LCD_X + 22, list_bot + 57, (LCD_W - 44),
-                                       ONYX_MINI_RAIL_H, ONYX_MINI_RAIL_GAP, 6, NULL, 0.0f, 0, C_ACCENT, C_TRACK_BG);
-            }
-
-            fill_round_rect_aa(screen, LCD_X + 20, list_bot + 69, LCD_W - 40, 34, 11,
-                               (lyr && lyr->n > 0) ? C_TONAL_BG : C_CARD);
+            draw_text_max_bold(screen, font, 15.0f, info_x, list_bot + 12, C_TXT, p_title, LCD_W - (info_x - LCD_X) - 118);
             if (lyr && lyr->n > 0) {
                 int act = lyr->unsynced
                     ? (dur > 0.0 && lyr->n > 1 ? (int)((pos / dur) * (double)(lyr->n - 1)) : 0)
                     : lyrics_index(lyr, pos);
                 if (act < 0) act = 0;
                 if (act >= lyr->n) act = lyr->n - 1;
-                fill_round_rect_aa(screen, LCD_X + 27, list_bot + 76, 4, 20, 2, C_ACCENT);
-                draw_text_max(screen, font, 14.0f, LCD_X + 38, list_bot + 78, C_TONAL_TXT,
-                              lyr->lines[act].text, LCD_W - 72);
-            } else {
-                draw_text_max(screen, font, 12.0f, LCD_X + 30, list_bot + 79, C_TXT3,
-                              lyrics_last_diag(), LCD_W - 60);
-            }
-        } else {
-            if (dur > 0.0) {
-                onyx_draw_notched_rail(screen, LCD_X + 70, list_bot + 51, (LCD_W - 180),
-                                       ONYX_MINI_RAIL_H, ONYX_MINI_RAIL_GAP, 6, NULL, p, 0, C_ACCENT, C_TRACK_BG);
-            }
-
-            draw_text_max(screen, font, 15, LCD_X + 72, list_bot + 11, C_TXT, p_title, LCD_W - 210);
-            if (lyr && lyr->n > 0) {
-                int act = lyr->unsynced
-                    ? (dur > 0.0 && lyr->n > 1 ? (int)((pos / dur) * (double)(lyr->n - 1)) : 0)
-                    : lyrics_index(lyr, pos);
-                if (act < 0) act = 0;
-                if (act >= lyr->n) act = lyr->n - 1;
-                draw_text_max(screen, font, 12.5f, LCD_X + 72, list_bot + 31, C_TONAL_TXT, lyr->lines[act].text, LCD_W - 210);
+                draw_text_max(screen, font, 12.5f, info_x, list_bot + 32, C_TXT2, lyr->lines[act].text, LCD_W - (info_x - LCD_X) - 118);
             } else if (lyrics_online_busy(g_lyr_req_id)) {
-                draw_text_max(screen, font, 12.5f, LCD_X + 72, list_bot + 31, C_TONAL_TXT, "正在在线匹配歌词…", LCD_W - 210);
+                draw_text_max(screen, font, 12.5f, info_x, list_bot + 32, C_TXT2, "正在在线匹配歌词…", LCD_W - (info_x - LCD_X) - 118);
             } else {
                 char sub[320];
                 snprintf(sub, sizeof(sub), "%s · %s", audio_paused() ? "已暂停" : "正在播放",
                          p_artist[0] ? p_artist : p_fmt);
-                draw_text_max(screen, font, 12.5f, LCD_X + 72, list_bot + 31, C_TXT2, sub, LCD_W - 210);
+                draw_text_max(screen, font, 12.5f, info_x, list_bot + 32, C_TXT2, sub, LCD_W - (info_x - LCD_X) - 118);
             }
 
-            fill_round_rect_aa(screen, LCD_X + LCD_W - 114, list_bot + 16, 90, 30, 15, C_TONAL_BG);
-            draw_text_centered(screen, font, 12.5f, LCD_X + LCD_W - 114, LCD_X + LCD_W - 24, list_bot + 24,
-                               C_TONAL_TXT, "歌词全屏");
-        }
-    } else {
-        if (desk_port) {
-            const char* hint = ntracks == 0
-                ? "未发现音频 · 点上方「选目录」或拖入文件夹/曲目"
-                : "点歌曲就地播放 · 下栏实时显示歌词（也可直接拖入 .lrc）";
-            draw_text_centered(screen, font, 14.0f, LCD_X + 20, LCD_X + LCD_W - 20, list_bot + 30, C_TXT2, hint);
-            fill_round_rect_aa(screen, LCD_X + 20, list_bot + 69, LCD_W - 40, 34, 11, C_CARD);
-            draw_text_centered(screen, font, 12.5f, LCD_X + 28, LCD_X + LCD_W - 28, list_bot + 79,
-                               C_TXT3, "提示：按 F / X 或点此卡片可随时进入全屏歌词视图");
+            fill_round_rect_aa(screen, LCD_X + LCD_W - 114, list_bot + 17, 90, 30, 15, C_ACCENT);
+            draw_text_centered_bold(screen, font, 12.5f, LCD_X + LCD_W - 114, LCD_X + LCD_W - 24, list_bot + 24,
+                                    C_ON_ACCENT, "歌词全屏");
         } else {
             const char* hint = ntracks == 0
                 ? "未发现音频 · 点击扫描按钮检索 SD 卡"
                 : "点歌曲或按 A 就地播放 · 点此或按 X 进入全屏歌词";
-            draw_text_centered(screen, font, 13.5f, LCD_X + 20, LCD_X + LCD_W - 20, list_bot + 23, C_TXT2, hint);
+            draw_text_centered(screen, font, 13.5f, LCD_X + 20, LCD_X + LCD_W - 20, list_bot + 26, C_TXT2, hint);
         }
     }
 
@@ -2404,23 +2425,28 @@ static void draw_lyric_or_spectrum(int x0, int x1, int ly_top, int ly_bot, int s
         audio_get_spectrum(sp);
         for (int i = 0; i < 28; i++) bars[i] = sp[i];
 
-        int n = portrait() ? 20 : 18;
-        int bw = portrait() ? 14 : 12;
-        int span = rw - 24;
+        int n = portrait() ? 20 : 14;
+        int bw = portrait() ? 18 : 20;
+        int span = rw - 16;
         int gap = (span - n * bw) / (n - 1);
-        if (gap < 4) gap = 4;
+        if (gap < 6) gap = 6;
         int total_w = n * bw + (n - 1) * gap;
         int bx0 = x0 + (rw - total_w) / 2;
-        int max_h = portrait() ? 140 : 168;
+        int max_h = portrait() ? 160 : 240;
+        int peak_i = 0;
+        for (int i = 1; i < n; i++) if (bars[i] > bars[peak_i]) peak_i = i;
         for (int i = 0; i < n; i++) {
-            float v = clampf(bars[i], 0.05f, 1.0f);
+            float v = clampf(bars[i], 0.08f, 1.0f);
             int hgt = (int)(v * max_h);
+            if (hgt < 14) hgt = 14;
             int bx = bx0 + i * (bw + gap);
-            fill_round_rect_aa_a(screen, bx, spec_base - hgt, bw, hgt, bw / 2, C_ACCENT, 215);
+            /* Onyx Chapters monochrome bar chart: resting bars #2E2E31, peak bar #FFFFFF */
+            uint32_t bcol = (i == peak_i && bars[i] > 0.12f) ? C_ACCENT : C_WHEEL;
+            fill_round_rect_aa(screen, bx, spec_base - hgt, bw, hgt, 7, bcol);
         }
         const char* diag_msg = lyrics_online_busy(g_lyr_req_id) ? "正在联网匹配歌词 (LRCLIB)…" : lyrics_last_diag();
-        draw_text_centered(screen, font, 13, x0, x1, spec_hint_y,
-                           lyrics_online_busy(g_lyr_req_id) ? C_TONAL_TXT : C_TXT3, diag_msg);
+        draw_text_centered(screen, font, 12.5f, x0, x1, spec_hint_y,
+                           lyrics_online_busy(g_lyr_req_id) ? C_TXT : C_TXT3, diag_msg);
     }
 }
 
@@ -2462,88 +2488,115 @@ static void draw_player(void) {
     if (dur > 0 && pos > dur) pos = dur;
 
     if (!portrait()) {
-        int csz = COVER_LAND_SZ;
-        int cx = LCD_X + 34, cy = LCD_Y + 80;
-        ui_cover_x = cx; ui_cover_y = cy; ui_cover_sz = csz;
+        /* Switch 1280x720 横屏专用双栏播放器：
+         * 左子栏 (368px)：16:9 舞台海报 + 24pt 重体标题 + 操作键 + 点阵音量条
+         * 右子栏 (416px)：全高双语歌词 / Onyx 单色频谱（彻底消除空白区域） */
+        int cx = LCD_X + 12, cy = LCD_Y + 62;
+        ui_cover_x = cx; ui_cover_y = cy; ui_cover_w = COVER_LAND_W; ui_cover_h = COVER_LAND_H; ui_cover_sz = COVER_LAND_H;
 
-        if (cover_land) blit_rgb_round(screen, cx, cy, cover_land, COVER_LAND_SZ, COVER_LAND_SZ, ONYX_R_STAGE);
+        if (cover_land) blit_rgb_round(screen, cx, cy, cover_land, COVER_LAND_W, COVER_LAND_H, ONYX_R_STAGE);
+        /* Bottom-left black-48% status capsule on 16:9 Stage Poster */
+        char st_pill[48];
+        snprintf(st_pill, sizeof(st_pill), "%s · %d/%d", p_fmt[0] ? p_fmt : "AUDIO",
+                 playing_idx >= 0 ? playing_idx + 1 : 0, ntracks);
+        int spw = text_width_bold(font, 11.5f, st_pill) + 18;
+        fill_round_rect_aa_a(screen, cx + 10, cy + COVER_LAND_H - 32, spw, 22, 11, COL(0, 0, 0, 255), 124);
+        draw_text_centered_bold(screen, font, 11.5f, cx + 10, cx + 10 + spw, cy + COVER_LAND_H - 27, ONYX_COL_WHITE, st_pill);
 
-        // 封面下方 M3 喜欢与模式切换胶囊
-        int pill_y = cy + csz + 24;
-        fill_round_rect_aa(screen, cx, pill_y, 110, 36, 18, fav_on ? C_TONAL_BG : C_SURF_SUB);
-        icon_heart(screen, cx + 16, pill_y + 9, 18, fav_on ? C_HEART : C_TXT2);
-        draw_text(screen, font, 13.5f, cx + 42, pill_y + 10, fav_on ? C_HEART : C_TXT2, fav_on ? "已喜欢" : "喜欢");
-        rc_btn_fav_p = (Rect){ cx, pill_y, 110, 36 };
+        /* Title & Artist under Stage Poster */
+        int ty = cy + COVER_LAND_H + 16;
+        float tpx = text_width_bold(font, 24.0f, p_title) > COVER_LAND_W ? 20.0f : 24.0f;
+        draw_text_max_bold(screen, font, tpx, cx, ty, C_TXT, p_title, COVER_LAND_W);
+        draw_text_max_bold(screen, font, ONYX_FS_CAPS, cx, ty + 32, C_TXT3,
+                           p_artist[0] ? p_artist : "LOCAL AUDIO", COVER_LAND_W);
 
-        fill_round_rect_aa(screen, cx + 120, pill_y, 116, 36, 18,
-                           play_mode == MODE_LOOP_ALL ? C_SURF_SUB : C_TONAL_BG);
-        draw_text_centered(screen, font, 13.5f, cx + 120, cx + 236, pill_y + 10,
-                           play_mode == MODE_LOOP_ALL ? C_TXT2 : C_TONAL_TXT, mode_names[play_mode]);
-        rc_btn_mode = (Rect){ cx + 120, pill_y, 116, 36 };
+        /* Two 44pt Onyx Rounded-Square / Capsule Action Keys */
+        int pill_y = ty + 58;
+        int kw = (COVER_LAND_W - 10) / 2;
+        fill_round_rect_aa(screen, cx, pill_y, kw, 42, ONYX_R_KEY, fav_on ? C_ACCENT : C_SURF_SUB);
+        icon_heart(screen, cx + 18, pill_y + 12, 17, fav_on ? C_ON_ACCENT : C_TXT2);
+        draw_text_bold(screen, font, 14.0f, cx + 44, pill_y + 13, fav_on ? C_ON_ACCENT : C_TXT, fav_on ? "已喜欢" : "喜欢");
+        rc_btn_fav_p = (Rect){ cx, pill_y, kw, 42 };
 
-        int col_x = cx + csz + 32;
-        int col_x1 = LCD_X + LCD_W - 26;
-        int col_w = col_x1 - col_x;
-        float tpx = text_width(font, 28, p_title) > col_w ? 23.0f : 28.0f;
-        draw_text_max(screen, font, tpx, col_x, cy + 4, C_TXT, p_title, col_w);
-        draw_text_max(screen, font, 15.5f, col_x, cy + 40, C_TXT2, p_artist[0] ? p_artist : "未知艺术家", col_w);
+        fill_round_rect_aa(screen, cx + kw + 10, pill_y, kw, 42, ONYX_R_KEY,
+                           play_mode == MODE_LOOP_ALL ? C_SURF_SUB : C_ACCENT);
+        draw_text_centered_bold(screen, font, 14.0f, cx + kw + 10, cx + COVER_LAND_W, pill_y + 13,
+                                play_mode == MODE_LOOP_ALL ? C_TXT : C_ON_ACCENT, mode_names[play_mode]);
+        rc_btn_mode = (Rect){ cx + kw + 10, pill_y, kw, 42 };
+
+        /* Interactive Onyx Dotted Volume Slider */
+        int sld_y = pill_y + 54;
+        rc_p_vol_sld = (Rect){ cx, sld_y, COVER_LAND_W, 44 };
+        const OnyxPalette pal = onyx_palette(cur_theme == THEME_ONYX_LIGHT);
+        char vbuf[16];
+        snprintf(vbuf, sizeof(vbuf), "%d", (int)(audio_volume() * 100.0f + 0.5f));
+        onyx_draw_dotted_slider(screen, font, rc_p_vol_sld.x, rc_p_vol_sld.y, rc_p_vol_sld.w, rc_p_vol_sld.h,
+                                audio_volume(), vbuf, 0, 1, &pal);
+
         if (lyr && lyr->source[0]) {
             char src_tag[96];
             snprintf(src_tag, sizeof(src_tag), "歌词：%s (%d行)", lyr->source, lyr->n);
-            draw_text_max(screen, font, 12.0f, col_x, cy + 64, C_TONAL_TXT, src_tag, col_w);
+            draw_text_max_bold(screen, font, 11.5f, cx, sld_y + 54, C_TXT3, src_tag, COVER_LAND_W);
         } else if (lyrics_online_busy(g_lyr_req_id)) {
-            draw_text_max(screen, font, 12.0f, col_x, cy + 64, C_TONAL_TXT, "正在联网匹配歌词 (LRCLIB)…", col_w);
+            draw_text_max_bold(screen, font, 11.5f, cx, sld_y + 54, C_TXT2, "正在联网匹配歌词 (LRCLIB)…", COVER_LAND_W);
         } else {
-            fill_round_rect_aa(screen, col_x, cy + 68, 44, 4, 2, C_ACCENT);
+            draw_text_max_bold(screen, font, 11.5f, cx, sld_y + 54, C_TXT3, "点击封面暂停/播放 · 拖动滑块调音量", COVER_LAND_W);
         }
 
-        draw_lyric_or_spectrum(col_x, col_x1, cy + 88, cy + 362, cy + 326, cy + 344, pos, dur);
+        /* Right Sub-Column: Full-Height Synced Lyrics / Onyx Monochrome Spectrum */
+        int col_x = cx + COVER_LAND_W + 24;
+        int col_x1 = LCD_X + LCD_W - 12;
+        draw_text_bold(screen, font, ONYX_FS_SECTION, col_x, cy, C_TXT,
+                       (lyr && lyr->n > 0) ? "同步歌词" : "声学频谱");
+        draw_lyric_or_spectrum(col_x, col_x1, cy + 36, LCD_Y + LCD_H - 114,
+                               LCD_Y + LCD_H - 144, LCD_Y + LCD_H - 124, pos, dur);
 
-        int py = LCD_Y + LCD_H - 92;
-        ui_px0 = LCD_X + 34; ui_px1 = LCD_X + LCD_W - 34; ui_py = py;
+        int py = LCD_Y + LCD_H - 74;
+        ui_px0 = LCD_X + 12; ui_px1 = LCD_X + LCD_W - 12; ui_py = py;
         draw_lcd_progress(py, pos, dur);
 
-        draw_text_centered(screen, font, 12.5f, LCD_X + 34, LCD_X + LCD_W - 34, py + 46, C_TXT3,
-                           "拖动进度条快进 · 滑右侧转盘调音量 · 左方向键切歌 · X / B 返回列表");
+        draw_text_centered(screen, font, 12.0f, ui_px0, ui_px1, py + 42, C_TXT3,
+                           "拖动分段轨道快进 · 滑右侧转盘调音量 · 左方向键切歌 · X / B 返回曲库");
     } else {
-        int csz = COVER_PORT_SZ;
-        int cx = LCD_X + 26, cy = LCD_Y + 68;
-        ui_cover_x = cx; ui_cover_y = cy; ui_cover_sz = csz;
+        rc_p_vol_sld = (Rect){ 0, 0, 0, 0 };
+        int cx = LCD_X + 20, cy = LCD_Y + 66;
+        ui_cover_x = cx; ui_cover_y = cy; ui_cover_w = COVER_PORT_W; ui_cover_h = COVER_PORT_H; ui_cover_sz = COVER_PORT_H;
 
-        if (cover_port) blit_rgb_round(screen, cx, cy, cover_port, COVER_PORT_SZ, COVER_PORT_SZ, ONYX_R_TILE);
+        if (cover_port) blit_rgb_round(screen, cx, cy, cover_port, COVER_PORT_W, COVER_PORT_H, ONYX_R_TILE);
 
-        int rx = cx + csz + 22, rx1 = LCD_X + LCD_W - 22, rw = rx1 - rx;
-        float tpx = text_width(font, 24, p_title) > rw ? 20.0f : 24.0f;
-        draw_text_max(screen, font, tpx, rx, cy + 8, C_TXT, p_title, rw);
-        draw_text_max(screen, font, 15.5f, rx, cy + 44, C_TXT2, p_artist[0] ? p_artist : "未知艺术家", rw);
+        int rx = cx + COVER_PORT_W + 20, rx1 = LCD_X + LCD_W - 20, rw = rx1 - rx;
+        float tpx = text_width_bold(font, 22.0f, p_title) > rw ? 18.0f : 22.0f;
+        draw_text_max_bold(screen, font, tpx, rx, cy + 4, C_TXT, p_title, rw);
+        draw_text_max_bold(screen, font, ONYX_FS_CAPS, rx, cy + 38, C_TXT3, p_artist[0] ? p_artist : "LOCAL AUDIO", rw);
 
         if (lyr && lyr->source[0]) {
             char src_tag[96];
             snprintf(src_tag, sizeof(src_tag), "歌词：%s (%d行)", lyr->source, lyr->n);
-            draw_text_max(screen, font, 12.5f, rx, cy + 78, C_TONAL_TXT, src_tag, rw);
+            draw_text_max(screen, font, 12.0f, rx, cy + 64, C_TXT2, src_tag, rw);
         } else if (lyrics_online_busy(g_lyr_req_id)) {
-            draw_text_max(screen, font, 12.5f, rx, cy + 78, C_TONAL_TXT, "正在联网匹配歌词 (LRCLIB)…", rw);
+            draw_text_max(screen, font, 12.0f, rx, cy + 64, C_TXT2, "正在联网匹配歌词…", rw);
         } else {
-            draw_text_max(screen, font, 12.5f, rx, cy + 78, C_TXT3, "频谱模式 · 点击封面暂停/播放", rw);
+            draw_text_max(screen, font, 12.0f, rx, cy + 64, C_TXT3, "点封面暂停/播放", rw);
         }
 
-        fill_round_rect_aa(screen, rx, cy + 118, 104, 34, 17, fav_on ? C_TONAL_BG : C_SURF_SUB);
-        icon_heart(screen, rx + 14, cy + 127, 16, fav_on ? C_HEART : C_TXT2);
-        draw_text(screen, font, 13.5f, rx + 38, cy + 127, fav_on ? C_HEART : C_TXT2, fav_on ? "已喜欢" : "喜欢");
-        rc_btn_fav_p = (Rect){ rx, cy + 118, 104, 34 };
+        int pkw = (rw - 10) / 2;
+        fill_round_rect_aa(screen, rx, cy + 114, pkw, 40, ONYX_R_KEY, fav_on ? C_ACCENT : C_SURF_SUB);
+        icon_heart(screen, rx + 12, cy + 125, 16, fav_on ? C_ON_ACCENT : C_TXT2);
+        draw_text_bold(screen, font, 13.0f, rx + 34, cy + 126, fav_on ? C_ON_ACCENT : C_TXT, fav_on ? "已喜欢" : "喜欢");
+        rc_btn_fav_p = (Rect){ rx, cy + 114, pkw, 40 };
 
-        fill_round_rect_aa(screen, rx + 114, cy + 118, 114, 34, 17,
-                           play_mode == MODE_LOOP_ALL ? C_SURF_SUB : C_TONAL_BG);
-        draw_text_centered(screen, font, 13.5f, rx + 114, rx + 228, cy + 127,
-                           play_mode == MODE_LOOP_ALL ? C_TXT2 : C_TONAL_TXT, mode_names[play_mode]);
-        rc_btn_mode = (Rect){ rx + 114, cy + 118, 114, 34 };
+        fill_round_rect_aa(screen, rx + pkw + 10, cy + 114, pkw, 40, ONYX_R_KEY,
+                           play_mode == MODE_LOOP_ALL ? C_SURF_SUB : C_ACCENT);
+        draw_text_centered_bold(screen, font, 13.0f, rx + pkw + 10, rx + rw, cy + 126,
+                                play_mode == MODE_LOOP_ALL ? C_TXT : C_ON_ACCENT, mode_short[play_mode]);
+        rc_btn_mode = (Rect){ rx + pkw + 10, cy + 114, pkw, 40 };
 
-        draw_lyric_or_spectrum(LCD_X + 24, LCD_X + LCD_W - 24,
-                               cy + csz + 24, LCD_Y + LCD_H - 90,
+        draw_lyric_or_spectrum(LCD_X + 20, LCD_X + LCD_W - 20,
+                               cy + COVER_PORT_H + 22, LCD_Y + LCD_H - 90,
                                LCD_Y + LCD_H - 118, LCD_Y + LCD_H - 98, pos, dur);
 
         int py = LCD_Y + LCD_H - 62;
-        ui_px0 = LCD_X + 28; ui_px1 = LCD_X + LCD_W - 28; ui_py = py;
+        ui_px0 = LCD_X + 20; ui_px1 = LCD_X + LCD_W - 20; ui_py = py;
         draw_lcd_progress(py, pos, dur);
     }
 
