@@ -196,7 +196,11 @@ struct AppState {
     int stats_cloud_mode = 0;/* 0 = Onyx Summary Stats, 1 = Cloud Lua Plugins */
     int focus_show_lyrics = 0;/* Mobile toggle between Focus Stage & Full Lyrics */
     int focus_right_queue = 0;/* Desktop right panel toggle: 0 = Lyrics/Subs, 1 = Queue */
-    int cinema_fullscreen = 0;/* Full-window 16:9 video stage mode */
+    int cinema_fullscreen = 0;/* True borderless cinema fullscreen video mode */
+    int cinema_entered_os_fs = 0; /* 1 if cinema mode triggered OS monitor fullscreen */
+    int cinema_last_mx = -1, cinema_last_my = -1;
+    uint64_t last_stage_click_ns = 0;
+    Rect rc_stage{};
     int dial_is_speed = 1;   /* 1 = Dotted Slider controls Speed (0.5x..2.0x), 0 = Volume */
 
     int search_focused = 0;
@@ -897,7 +901,11 @@ void play_online_ready(const PluginReadyPlay& rp) {
     }
     video_close();
     g.playing_is_video = 0;
-    g.cinema_fullscreen = 0;
+    if (g.cinema_fullscreen) {
+        g.cinema_fullscreen = 0;
+        if (g.cinema_entered_os_fs && be_is_fullscreen()) be_toggle_fullscreen();
+        g.cinema_entered_os_fs = 0;
+    }
     g.scrub_drag = 0; g.scrub_sec = 0.0;
     g.lyr_cam_valid = 0; g.lyr_manual_timer = 0.0f; g.lyr_last_cur = -1;
     g.lyr_wrap_ptr = nullptr; g.lyr_wrapped.clear();
@@ -975,9 +983,12 @@ void load_track(int idx, bool open_focus_if_video = false) {
     g.lyr_cam_valid = 0; g.lyr_manual_timer = 0.0f; g.lyr_last_cur = -1;
     g.lyr_wrap_ptr = nullptr; g.lyr_wrapped.clear();
     g.playing_idx = idx;
-    g.cinema_fullscreen = 0;
-
     Track& tr = g.tracks[idx];
+    if (g.cinema_fullscreen && !tr.is_video) {
+        g.cinema_fullscreen = 0;
+        if (g.cinema_entered_os_fs && be_is_fullscreen()) be_toggle_fullscreen();
+        g.cinema_entered_os_fs = 0;
+    }
     tr.played_cnt++;
     g.total_sessions++;
     g.playing_hue = tr.hue_idx;
@@ -1461,11 +1472,38 @@ void draw_lyrics_column(int x, int y, int w, int h, int mx, int my) {
 /* ============================================================================
  * SCREEN 1: FOCUS DECK (Live 16:9 Video/Poster Stage + Notched Rail + Dotted Slider + 88pt White Disc)
  * ============================================================================ */
+void set_cinema_fullscreen(int on) {
+    if (on) {
+        g.page = PAGE_FOCUS;
+        g.cinema_fullscreen = 1;
+        g.cinema_hud_timer = 3.2f;
+        if (!be_is_fullscreen()) {
+            be_toggle_fullscreen();
+            g.cinema_entered_os_fs = 1;
+        }
+    } else {
+        g.cinema_fullscreen = 0;
+        if (g.cinema_entered_os_fs && be_is_fullscreen()) {
+            be_toggle_fullscreen();
+        }
+        g.cinema_entered_os_fs = 0;
+    }
+}
+
 void draw_cinema_fullscreen(int mx, int my) {
     Canvas* s = g.screen.get();
     Font* f = g.font.get();
     const OnyxPalette& pal = g.pal;
     canvas_clear(s, ONYX_COL_PAGE);
+
+    /* Moving the mouse wakes up the auto-hiding HUD */
+    if (mx >= 0 && my >= 0 &&
+        (std::abs(mx - g.cinema_last_mx) > 3 || std::abs(my - g.cinema_last_my) > 3)) {
+        g.cinema_last_mx = mx;
+        g.cinema_last_my = my;
+        g.cinema_hud_timer = 3.0f;
+    }
+    g.rc_stage = Rect{ 0, 0, g.W, g.H };
 
     const uint32_t* vpx = nullptr;
     int vw = 0, vh = 0;
@@ -1547,6 +1585,7 @@ void draw_focus_deck(int mx, int my) {
                                  : std::min({ (st_w * 9) / 16, static_cast<int>(g.H * 0.42f), std::max(180, g.H - 472) });
     const int st_h = std::max(140, max_st_h);
     const int st_y = 14;
+    g.rc_stage = Rect{ st_x, st_y, st_w, st_h };
 
     if (compact && g.focus_show_lyrics) {
         fill_round_rect_aa(s, st_x, st_y, st_w, st_h, ONYX_R_STAGE, pal.sheet);
@@ -2719,10 +2758,10 @@ void handle_text_input() {
 
 void trigger_hit(const HitBox& h) {
     switch (h.id) {
-    case HIT_TAB_FOCUS:  capture_fade(); g.page = PAGE_FOCUS;  g.cinema_fullscreen = 0; break;
-    case HIT_TAB_QUEUE:  capture_fade(); g.page = PAGE_QUEUE;  g.scroll_px = g.scroll_target = 0.0f; break;
-    case HIT_TAB_STATS:  capture_fade(); g.page = PAGE_STATS;  g.scroll_px = g.scroll_target = 0.0f; break;
-    case HIT_TAB_STUDIO: capture_fade(); g.page = PAGE_STUDIO; g.scroll_px = g.scroll_target = 0.0f; break;
+    case HIT_TAB_FOCUS:  capture_fade(); if (g.cinema_fullscreen) set_cinema_fullscreen(0); g.page = PAGE_FOCUS; break;
+    case HIT_TAB_QUEUE:  capture_fade(); if (g.cinema_fullscreen) set_cinema_fullscreen(0); g.page = PAGE_QUEUE;  g.scroll_px = g.scroll_target = 0.0f; break;
+    case HIT_TAB_STATS:  capture_fade(); if (g.cinema_fullscreen) set_cinema_fullscreen(0); g.page = PAGE_STATS;  g.scroll_px = g.scroll_target = 0.0f; break;
+    case HIT_TAB_STUDIO: capture_fade(); if (g.cinema_fullscreen) set_cinema_fullscreen(0); g.page = PAGE_STUDIO; g.scroll_px = g.scroll_target = 0.0f; break;
     case HIT_NOW_BAR:    capture_fade(); g.page = PAGE_FOCUS;  g.focus_show_lyrics = 0; break;
     case HIT_NOW_PLAY:
     case HIT_PLAY_PAUSE: toggle_play_pause_action(); break;
@@ -2737,10 +2776,11 @@ void trigger_hit(const HitBox& h) {
     case HIT_PART_PREV:  if (has_active_track()) seek_active_media(std::max(0.0, active_track_pos() - 10.0)); break;
     case HIT_PART_NEXT:  if (has_active_track()) seek_active_media(active_track_pos() + 10.0); break;
     case HIT_STAGE_EXPAND:
-        g.cinema_fullscreen = !g.cinema_fullscreen;
-        g.cinema_hud_timer = 3.0f;
+        set_cinema_fullscreen(!g.cinema_fullscreen);
         break;
-    case HIT_CINEMA_EXIT: g.cinema_fullscreen = 0; break;
+    case HIT_CINEMA_EXIT:
+        set_cinema_fullscreen(0);
+        break;
     case HIT_DIAL_MODE:
         g.dial_is_speed = !g.dial_is_speed;
         show_toast(g.dial_is_speed ? "旋钮已切换为播放倍速 (0.5x–2.0x)" : "旋钮已切换为音量控制");
@@ -2953,6 +2993,21 @@ void handle_input() {
             }
         }
 
+        /* 2b. Double-click video/stage to toggle true monitor fullscreen; single-click in cinema toggles play/pause */
+        if (g.page == PAGE_FOCUS && in_rc(ti.x, ti.y, g.rc_stage)) {
+            const uint64_t now_ns = plat_ticks_ns();
+            const bool is_dbl = (g.last_stage_click_ns > 0 && (now_ns - g.last_stage_click_ns) < 380000000ULL);
+            g.last_stage_click_ns = is_dbl ? 0 : now_ns;
+            if (is_dbl) {
+                set_cinema_fullscreen(!g.cinema_fullscreen);
+                return;
+            }
+            if (g.cinema_fullscreen) {
+                toggle_play_pause_action();
+                return;
+            }
+        }
+
         /* 3. Lyrics drag / click-to-seek */
         if (in_rc(ti.x, ti.y, g.rc_lyr_area)) {
             g.drag_mode = DRAG_LYRICS; g.drag_start_x = ti.x; g.drag_start_y = ti.y; g.drag_moved = 0;
@@ -3023,12 +3078,12 @@ void handle_input() {
     const uint64_t kd = be_btn_down();
     if (!(g.search_focused || g.plg_search_focused || g.qr_cookie_focused || g.cfg_editing) && kd) {
         if (kd & BTN_B) {
-            if (g.cinema_fullscreen) g.cinema_fullscreen = 0;
+            if (g.cinema_fullscreen) set_cinema_fullscreen(0);
             else if (g.page != PAGE_QUEUE) { capture_fade(); g.page = PAGE_QUEUE; g.scroll_px = g.scroll_target = 0.0f; }
         }
         if (kd & BTN_A) toggle_play_pause_action();
         if (kd & BTN_X) {
-            if (g.page == PAGE_FOCUS && g.playing_is_video) g.cinema_fullscreen = !g.cinema_fullscreen;
+            if (g.cinema_fullscreen || (g.playing_is_video && has_active_track())) set_cinema_fullscreen(!g.cinema_fullscreen);
             else if (g.playing_idx >= 0) toggle_fav(g.playing_idx);
         }
         if (kd & BTN_Y) { capture_fade(); g.page = (g.page == PAGE_FOCUS) ? PAGE_QUEUE : PAGE_FOCUS; }
@@ -3069,7 +3124,7 @@ void render_frame(int mx, int my) {
     g.hits.clear();
     g.media_hits.clear();
     g.lyr_hits.clear();
-    g.rc_rail = g.rc_slider = g.rc_tile_slider = g.rc_list_area = g.rc_lyr_area = {};
+    g.rc_rail = g.rc_slider = g.rc_tile_slider = g.rc_list_area = g.rc_lyr_area = g.rc_stage = {};
 
     if (g.page == PAGE_FOCUS)       draw_focus_deck(mx, my);
     else if (g.page == PAGE_QUEUE)  draw_queue_screen(mx, my);
