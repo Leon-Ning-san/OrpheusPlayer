@@ -25,8 +25,10 @@ jobs:
           export DEVKITPRO="${DEVKITPRO:-/opt/devkitpro}"
           export PATH="$DEVKITPRO/tools/bin:$DEVKITPRO/devkitA64/bin:$DEVKITPRO/portlibs/switch/bin:$PATH"
 
-          # Install switch-ffmpeg & switch-pkg-config for Switch multi-format 1280x720 fullscreen video playback
-          dkp-pacman -Sy --noconfirm switch-pkg-config switch-ffmpeg
+          # Use pre-installed switch-ffmpeg in devkitpro/devkita64:latest; only query dkp-pacman if missing
+          if ! "$DEVKITPRO/portlibs/switch/bin/aarch64-none-elf-pkg-config" --exists libavformat 2>/dev/null; then
+            dkp-pacman -Sy --noconfirm switch-pkg-config switch-ffmpeg
+          fi
           "$DEVKITPRO/portlibs/switch/bin/aarch64-none-elf-pkg-config" --static --libs libavformat libavcodec libswscale libswresample libavutil
 
           # Build Orpheus foreground .nro player
