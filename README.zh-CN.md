@@ -4,7 +4,7 @@
   <h1>Orpheus</h1>
 
   <p>
-    <strong><a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a></strong>
+    <strong><a href="README.md">简体中文</a> | <a href="README.en.md">English</a></strong>
   </p>
 
   <p>
