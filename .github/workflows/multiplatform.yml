@@ -29,7 +29,11 @@ jobs:
         run: |
           source /etc/profile.d/devkit-env.sh || true
           export DEVKITPRO="${DEVKITPRO:-/opt/devkitpro}"
-          export PATH="$DEVKITPRO/tools/bin:$DEVKITPRO/devkitA64/bin:$PATH"
+          export PATH="$DEVKITPRO/tools/bin:$DEVKITPRO/devkitA64/bin:$DEVKITPRO/portlibs/switch/bin:$PATH"
+
+          # 0. Install switch-ffmpeg & switch-pkg-config for Switch multi-format 1280x720 fullscreen video playback
+          dkp-pacman -Sy --noconfirm switch-pkg-config switch-ffmpeg
+          "$DEVKITPRO/portlibs/switch/bin/aarch64-none-elf-pkg-config" --static --libs libavformat libavcodec libswscale libswresample libavutil
 
           # 1. Orpheus main .nro player
           make clean && make -j$(nproc)
@@ -76,29 +80,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           NOTES=$(cat <<'EOF'
-          **Orpheus v1.3.0** — Clean-room open-source Switch Homebrew music player (`Orpheus-v1.3.0-Switch.nro`) powered by a bugfixed **TriPlayer** background audio backend (`sys-triplayer` + `ovl-TriPlayer.ovl` in `TriPlayer-Fixed-v1.3.0-Switch.zip`).
+          **Orpheus v1.3.0** — Clean-room open-source multi-format media & lossless audio player redesigned in **Onyx Chapters** for **Windows x64** (`Orpheus-v1.3.0-Windows-x64.exe`) and **Nintendo Switch** (`Orpheus-v1.3.0-Switch.nro` + bugfixed `TriPlayer-Fixed-v1.3.0-Switch.zip`).
 
           ### What's New in v1.3.0
+          - **Onyx Chapters Design System (`DESIGN.md` · `src/onyx_tokens.h`)**:
+            - Unified true-black `#000000` canvas, `#17171A` raised sheets, `#2E2E31` discs & rounded-square keys, `#3D3C41` tracks, pure white `#FFFFFF` as the sole chrome accent, segmented **Notched Rail**, tactile **Dotted Slider**, 16:9 posters & **Hue Card**;
+            - Dedicated Nintendo Switch `1280×720` landscape dual-column redesign (Short Hue Card + `UP NEXT · QUEUE` peek + Click Wheel) alongside `720×1280` portrait iPod mode.
+          - **Multi-Format Video Playback & True Fullscreen (Desktop + Nintendo Switch)**:
+            - **Desktop (`Windows x64`)**: Hardware Media Foundation + FFmpeg fallback for 19 video formats (`.mp4/.mkv/.mov/.avi/.webm/.flv/.wmv/.ts`…), true OS borderless monitor fullscreen (double-click video, `F`, or `⤢` expand key; auto-hiding HUD), `.srt`/`.vtt` subtitles, `0.5×–2.0×` speed, and drag-and-drop / multi-file import;
+            - **Nintendo Switch (`Orpheus.nro` with `switch-ffmpeg`)**: Static `libavformat/libavcodec/libswscale/libswresample` decoding for `.mp4/.mkv/.mov/.avi/.webm/.flv/.ts/.wmv` + `.m4a/.aac/.opus/.wma/.ape/.wv` directly from `sdmc:/video/` or `sdmc:/music/`, with automatic **`1280×720` edge-to-edge Cinema Fullscreen**, `.srt`/`.vtt` subtitles, auto-hiding Onyx HUD, and full Joy-Con / touch controls.
           - **Direct TriPlayer Background Integration (`Orpheus.nro` ↔ `sys-triplayer`)**:
-            - Removed our custom `Homebrew-Full` sysmodule/overlay package and connected `Orpheus.nro` directly to TriPlayer's `"tri"` IPC service (`TID 4200000000000FFF`);
-            - Press `HOME`, `+`, or use the in-app Background panel to hand off your track queue, timestamp, volume, and loop mode to `sys-triplayer`, control it in games via `ovl-TriPlayer.ovl`, and seamlessly resume with synced lyrics back in `Orpheus.nro`.
-          - **Fixed upstream `tallbl0nde/TriPlayer` bugs**:
-            - **#81 / Modern HOS Boot**: Fixed `sys-triplayer.json` (`program_id`, 39-bit `address_space_type: 3`, `force_debug: false`), replaced external `minIni` & `mpg123`/`freetype`/`libpng` dependencies with clean-room C decoders (`MP3/FLAC/WAV/AIFF/OGG`) + `stb_image`, and reduced static heap from `2 MiB` to `512 KiB`;
-            - **#70 / #31 / #39 / #80 (Game Audio Crashes)**: Replaced permanently-held `audren` with on-demand `libnx` `audout` (`4 × 4096` page-aligned buffers), closing `audout` and restoring `FsPriority_Normal` immediately on pause, stop, or sleep;
-            - **#77 (`R` key broken)**: Stopped `sys-triplayer` from calling `padConfigureInput` inside a background sysmodule;
-            - **#71 / #79 / #48 (Overlay crashes, empty library, seeking)**: Built `ovl-TriPlayer.ovl` against modern `masagrator/libtesla`, removed the hard requirement for `/switch/TriPlayer/data.sqlite3`, auto-scanned `sdmc:/music` when empty on launch, fixed division-by-zero in the progress bar, and added `L`/`R` ±10s seek + `ZL`/`ZR` volume.
-          - **Orpheus Foreground Player Improvements**:
-            - Replaced foreground SDL2 audio with a dedicated high-priority (`0x2B`) `libnx` `audout` thread (`4 × 4096` buffers) for clean playback & instant `+` exit;
-            - Updated all playback progress bars to crisp straight lines.
+            - Connected `Orpheus.nro` directly to TriPlayer's `"tri"` IPC service (`TID 4200000000000FFF`) with bugfixed `sys-triplayer` (`libnx` `audout`, 512 KiB heap, modern HOS boot, `#70/#77/#81` fixed) and `ovl-TriPlayer.ovl` (`#71/#79/#48` fixed).
 
-          > **Independent Clean-Room Notice**: Built with open-source `devkitA64`, `libnx`, `dr_libs`, `stb`, `SQLite`, and `libtesla`. Contains no proprietary vendor SDKs, keys, or copyrighted media (see `DISCLAIMER.md` and `triplayer/LICENSE`).
+          > **Independent Clean-Room Notice**: Built with open-source `devkitA64`, `libnx`, `switch-ffmpeg`, `dr_libs`, `stb`, `Lua 5.4`, `SQLite`, and `libtesla`. Contains no proprietary vendor SDKs, keys, or copyrighted media (see `DISCLAIMER.md` and `triplayer/LICENSE`).
           EOF
           )
           NOTES="$(printf '%s' "$NOTES" | sed 's/^          //')"
           if ! gh release view v1.3.0 --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release create v1.3.0 --repo "${{ github.repository }}" --title "Orpheus v1.3.0 (Switch + Fixed TriPlayer)" --notes "$NOTES"
+            gh release create v1.3.0 --repo "${{ github.repository }}" --title "Orpheus v1.3.0 (Onyx Chapters · Desktop & Switch Video)" --notes "$NOTES"
           else
-            gh release edit v1.3.0 --repo "${{ github.repository }}" --title "Orpheus v1.3.0 (Switch + Fixed TriPlayer)" --notes "$NOTES"
+            gh release edit v1.3.0 --repo "${{ github.repository }}" --title "Orpheus v1.3.0 (Onyx Chapters · Desktop & Switch Video)" --notes "$NOTES"
             gh release delete-asset v1.3.0 Orpheus-v1.3.0-Homebrew-Full.zip --repo "${{ github.repository }}" --yes 2>/dev/null || true
           fi
           gh release upload v1.3.0 \

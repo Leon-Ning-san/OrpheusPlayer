@@ -964,6 +964,221 @@ static void native_close(Decoder* d) {
     }
 }
 
+#elif defined(__SWITCH__) && defined(ORPHEUS_SWITCH_FFMPEG)
+#include <libavformat/avformat.h>
+#include <libavcodec/avcodec.h>
+#include <libswresample/swresample.h>
+#include <libavutil/opt.h>
+#include <libavutil/channel_layout.h>
+#include <libavutil/version.h>
+
+typedef struct {
+    AVFormatContext* fmt_ctx;
+    AVCodecContext*  cc;
+    SwrContext*      swr;
+    AVPacket*        pkt;
+    AVFrame*         frm;
+    int              stream_idx;
+    int16_t*         buf;
+    int              buf_frames;
+    int              buf_pos;
+    int              buf_cap;
+    int              eof;
+} SwFFAudioDec;
+
+static void sw_ff_free(SwFFAudioDec* s) {
+    if (!s) return;
+    if (s->buf) free(s->buf);
+    if (s->frm) av_frame_free(&s->frm);
+    if (s->pkt) av_packet_free(&s->pkt);
+    if (s->swr) swr_free(&s->swr);
+    if (s->cc)  avcodec_free_context(&s->cc);
+    if (s->fmt_ctx) avformat_close_input(&s->fmt_ctx);
+    free(s);
+}
+
+static int native_open_ex(Decoder* d, const char* path, int probe_only) {
+    AVFormatContext* fmt_ctx = NULL;
+    if (avformat_open_input(&fmt_ctx, path, NULL, NULL) < 0 || !fmt_ctx) return -1;
+    if (avformat_find_stream_info(fmt_ctx, NULL) < 0) {
+        avformat_close_input(&fmt_ctx);
+        return -1;
+    }
+    int si = av_find_best_stream(fmt_ctx, AVMEDIA_TYPE_AUDIO, -1, -1, NULL, 0);
+    if (si < 0) {
+        avformat_close_input(&fmt_ctx);
+        return -1;
+    }
+    AVStream* st = fmt_ctx->streams[si];
+    const AVCodec* dec = avcodec_find_decoder(st->codecpar->codec_id);
+    if (!dec) {
+        avformat_close_input(&fmt_ctx);
+        return -1;
+    }
+
+    uint32_t out_rate = (st->codecpar->sample_rate >= 8000 && st->codecpar->sample_rate <= 192000)
+                        ? (uint32_t)st->codecpar->sample_rate : 48000u;
+    uint32_t out_ch = 2u;
+    double dur = 0.0;
+    if (st->duration != AV_NOPTS_VALUE && st->duration > 0) {
+        dur = (double)st->duration * av_q2d(st->time_base);
+    } else if (fmt_ctx->duration != AV_NOPTS_VALUE && fmt_ctx->duration > 0) {
+        dur = (double)fmt_ctx->duration / (double)AV_TIME_BASE;
+    }
+
+    if (probe_only) {
+        avformat_close_input(&fmt_ctx);
+        d->fmt = FMT_FFPIPE;
+        d->nat = NULL;
+        d->channels = out_ch;
+        d->rate = out_rate;
+        d->total_frames = (dur > 0.0) ? (uint64_t)(dur * (double)out_rate) : 0;
+        return 0;
+    }
+
+    AVCodecContext* cc = avcodec_alloc_context3(dec);
+    if (!cc) { avformat_close_input(&fmt_ctx); return -1; }
+    if (avcodec_parameters_to_context(cc, st->codecpar) < 0 || avcodec_open2(cc, dec, NULL) < 0) {
+        avcodec_free_context(&cc);
+        avformat_close_input(&fmt_ctx);
+        return -1;
+    }
+
+    SwrContext* swr = NULL;
+#if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(57, 28, 100)
+    AVChannelLayout out_layout = AV_CHANNEL_LAYOUT_STEREO;
+    AVChannelLayout in_layout;
+    memset(&in_layout, 0, sizeof(in_layout));
+    if (cc->ch_layout.nb_channels > 0) {
+        av_channel_layout_copy(&in_layout, &cc->ch_layout);
+    } else {
+        av_channel_layout_default(&in_layout, 2);
+    }
+    int swr_rc = swr_alloc_set_opts2(&swr, &out_layout, AV_SAMPLE_FMT_S16, (int)out_rate,
+                                     &in_layout, cc->sample_fmt, cc->sample_rate, 0, NULL);
+    av_channel_layout_uninit(&in_layout);
+    if (swr_rc < 0 || !swr || swr_init(swr) < 0) {
+        if (swr) swr_free(&swr);
+        avcodec_free_context(&cc);
+        avformat_close_input(&fmt_ctx);
+        return -1;
+    }
+#else
+    int64_t in_ch_lay = cc->channel_layout ? (int64_t)cc->channel_layout
+                                           : av_get_default_channel_layout(cc->channels > 0 ? cc->channels : 2);
+    swr = swr_alloc_set_opts(NULL, AV_CH_LAYOUT_STEREO, AV_SAMPLE_FMT_S16, (int)out_rate,
+                             in_ch_lay, cc->sample_fmt, cc->sample_rate, 0, NULL);
+    if (!swr || swr_init(swr) < 0) {
+        if (swr) swr_free(&swr);
+        avcodec_free_context(&cc);
+        avformat_close_input(&fmt_ctx);
+        return -1;
+    }
+#endif
+
+    SwFFAudioDec* s = (SwFFAudioDec*)calloc(1, sizeof(SwFFAudioDec));
+    if (!s) {
+        swr_free(&swr); avcodec_free_context(&cc); avformat_close_input(&fmt_ctx);
+        return -1;
+    }
+    s->fmt_ctx = fmt_ctx;
+    s->cc = cc;
+    s->swr = swr;
+    s->pkt = av_packet_alloc();
+    s->frm = av_frame_alloc();
+    s->stream_idx = si;
+    if (!s->pkt || !s->frm) { sw_ff_free(s); return -1; }
+
+    d->fmt = FMT_FFPIPE;
+    d->nat = s;
+    d->channels = out_ch;
+    d->rate = out_rate;
+    d->total_frames = (dur > 0.0) ? (uint64_t)(dur * (double)out_rate) : 0;
+    return 0;
+}
+
+static int native_read(Decoder* d, int16_t* out, int want) {
+    SwFFAudioDec* s = (SwFFAudioDec*)d->nat;
+    if (!s || want <= 0) return 0;
+    int nc = (int)d->channels;
+    int total = 0;
+
+    while (total < want) {
+        if (s->buf_pos < s->buf_frames) {
+            int avail = s->buf_frames - s->buf_pos;
+            int take = (want - total < avail) ? (want - total) : avail;
+            memcpy(out + (size_t)total * nc, s->buf + (size_t)s->buf_pos * nc, (size_t)take * nc * sizeof(int16_t));
+            s->buf_pos += take;
+            total += take;
+            continue;
+        }
+        if (s->eof) break;
+
+        int r = avcodec_receive_frame(s->cc, s->frm);
+        if (r == 0) {
+            int max_out = swr_get_out_samples(s->swr, s->frm->nb_samples) + 64;
+            if (max_out > s->buf_cap) {
+                int16_t* nb = (int16_t*)realloc(s->buf, (size_t)max_out * (size_t)nc * sizeof(int16_t));
+                if (nb) { s->buf = nb; s->buf_cap = max_out; }
+            }
+            if (s->buf && max_out <= s->buf_cap) {
+                uint8_t* dst_planes[1] = { (uint8_t*)s->buf };
+                int got = swr_convert(s->swr, dst_planes, s->buf_cap,
+                                      (const uint8_t**)s->frm->extended_data, s->frm->nb_samples);
+                if (got > 0) {
+                    s->buf_frames = got;
+                    s->buf_pos = 0;
+                }
+            }
+            av_frame_unref(s->frm);
+            continue;
+        }
+        if (r == AVERROR_EOF) {
+            s->eof = 1;
+            break;
+        }
+
+        int fed = 0;
+        while (av_read_frame(s->fmt_ctx, s->pkt) >= 0) {
+            if (s->pkt->stream_index == s->stream_idx) {
+                avcodec_send_packet(s->cc, s->pkt);
+                av_packet_unref(s->pkt);
+                fed = 1;
+                break;
+            }
+            av_packet_unref(s->pkt);
+        }
+        if (!fed) {
+            avcodec_send_packet(s->cc, NULL);
+        }
+    }
+    return total;
+}
+
+static int native_seek(Decoder* d, uint64_t frame) {
+    SwFFAudioDec* s = (SwFFAudioDec*)d->nat;
+    if (!s || d->rate == 0) return -1;
+    double sec = (double)frame / (double)d->rate;
+    AVStream* st = s->fmt_ctx->streams[s->stream_idx];
+    int64_t ts = (int64_t)(sec / av_q2d(st->time_base));
+    if (av_seek_frame(s->fmt_ctx, s->stream_idx, ts, AVSEEK_FLAG_BACKWARD) < 0) {
+        av_seek_frame(s->fmt_ctx, -1, (int64_t)(sec * (double)AV_TIME_BASE), AVSEEK_FLAG_BACKWARD);
+    }
+    avcodec_flush_buffers(s->cc);
+    swr_init(s->swr);
+    s->buf_pos = s->buf_frames = 0;
+    s->eof = 0;
+    return 0;
+}
+
+static void native_close(Decoder* d) {
+    SwFFAudioDec* s = (SwFFAudioDec*)d->nat;
+    if (s) {
+        sw_ff_free(s);
+        d->nat = NULL;
+    }
+}
+
 #else
 static int native_open_ex(Decoder* d, const char* path, int probe_only) { (void)d; (void)path; (void)probe_only; return -1; }
 static int native_read(Decoder* d, int16_t* out, int want) { (void)d; (void)out; (void)want; return 0; }
@@ -994,7 +1209,7 @@ int dec_is_audio(const char* path) {
         ci_ends_with(path, ".aiff") || ci_ends_with(path, ".aif") || ci_ends_with(path, ".aifc")) {
         return 1;
     }
-#ifndef __SWITCH__
+#if !defined(__SWITCH__) || defined(ORPHEUS_SWITCH_FFMPEG)
     if (ci_ends_with(path, ".m4a") || ci_ends_with(path, ".aac") ||
         ci_ends_with(path, ".m4b") || ci_ends_with(path, ".alac") ||
         ci_ends_with(path, ".opus") || ci_ends_with(path, ".wma") ||
@@ -1007,7 +1222,7 @@ int dec_is_audio(const char* path) {
 }
 
 int dec_is_media(const char* path) {
-#ifdef __SWITCH__
+#if defined(__SWITCH__) && !defined(ORPHEUS_SWITCH_FFMPEG)
     return dec_is_audio(path);
 #else
     return dec_is_audio(path) || dec_is_video(path);

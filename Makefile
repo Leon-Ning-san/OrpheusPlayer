@@ -39,6 +39,20 @@ LIBS := -lnx -lpthread -lm
 
 PORTLIBS := $(DEVKITPRO)/portlibs/switch
 LIBDIRS := $(PORTLIBS) $(DEVKITPRO)/libnx
+PKG_CONFIG := $(PORTLIBS)/bin/aarch64-none-elf-pkg-config
+FFMPEG_LIBS := $(shell $(PKG_CONFIG) --static --libs libavformat libavcodec libswscale libswresample libavutil 2>/dev/null)
+FFMPEG_CFLAGS := $(shell $(PKG_CONFIG) --cflags libavformat libavcodec libswscale libswresample libavutil 2>/dev/null)
+ifeq ($(strip $(FFMPEG_LIBS)),)
+FFMPEG_LIBS := $(shell PKG_CONFIG_PATH=$(PORTLIBS)/lib/pkgconfig pkg-config --static --libs libavformat libavcodec libswscale libswresample libavutil 2>/dev/null)
+FFMPEG_CFLAGS := $(shell PKG_CONFIG_PATH=$(PORTLIBS)/lib/pkgconfig pkg-config --cflags libavformat libavcodec libswscale libswresample libavutil 2>/dev/null)
+endif
+ifneq ($(strip $(FFMPEG_LIBS)),)
+$(info [Orpheus] switch-ffmpeg detected: enabling multi-format video + 1280x720 cinema fullscreen)
+CFLAGS += -DORPHEUS_SWITCH_FFMPEG=1 $(FFMPEG_CFLAGS)
+LIBS := $(FFMPEG_LIBS) $(LIBS)
+else
+$(warning [Orpheus] switch-ffmpeg NOT found via $(PKG_CONFIG); building audio-only Switch NRO)
+endif
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level
@@ -57,7 +71,7 @@ export DEPSDIR := $(CURDIR)/$(BUILD)
 CFILES := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
 SFILES := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)) $(notdir $(wildcard $(dir)/*.S)))
 
-export LD := $(CC)
+export LD := $(CXX)
 
 export OFILES := $(CFILES:.c=.o) $(patsubst %.S,%.o,$(SFILES:.s=.o))
 

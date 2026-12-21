@@ -60,9 +60,13 @@
 | :---: | :---: | :---: | :---: |
 | <img src="previews/mobile_onyx_focus.png" width="210" alt="Onyx Focus 舞台" /> | <img src="previews/mobile_onyx_queue.png" width="210" alt="Onyx Queue 媒体库" /> | <img src="previews/mobile_onyx_stats.png" width="210" alt="Onyx 统计与插件" /> | <img src="previews/mobile_onyx_studio.png" width="210" alt="Onyx Studio 卡片" /> |
 
-### Nintendo Switch 掌机端（`1280×720` 横屏双栏 + `720×1280` 竖屏 iPod · Onyx Chapters）
+### Nintendo Switch 掌机端（`1280×720` 视频全屏影院 + 横竖屏双模式 · Onyx Chapters）
 
-| Switch 横屏曲库（`1280×720` · 16:9 海报列表 + Hue Card + 转盘） | Switch 横屏播放页（`1280×720` · 16:9 舞台 + 点阵音量 + Up Next 队列） |
+| Switch `1280×720` 全屏视频影院（`switch-ffmpeg` 多格式视频 + `.srt`/`.vtt` 字幕 + 自动隐藏 Onyx HUD） |
+| :---: |
+| ![Switch 1280x720 视频全屏影院](previews/switch_cinema.png) |
+
+| Switch 横屏曲库（`1280×720` · 16:9 海报 + 视频筛选 + Hue Card） | Switch 横屏播放页（`1280×720` · 16:9 舞台 + 点阵音量 + Up Next 队列） |
 | :---: | :---: |
 | ![Switch 横屏曲库](previews/list_land.png) | ![Switch 横屏播放页](previews/player_land.png) |
 
@@ -80,13 +84,15 @@
 - **标志性精密控件**：分段式 **Notched Rail** 进度条与计数轨、**Dotted Slider** 点阵倍速/音量滑块、88pt 纯白主圆盘 + 58pt 炭灰侧盘、46pt 圆角方键、7 列单色柱状图及底部 144pt 渐隐上的悬浮 **Tab Capsule**。
 - **Switch `1280×720` 横屏专属重构**：顶栏标题与筛选胶囊独立分行零重叠；横屏曲库左侧全高展示 9 行 16:9 海报并由右上角 **Onyx Short Hue Card** 承接正在播放；横屏播放页左侧提供 16:9 舞台大海报、可拖拽点阵音量滑块、全高歌词/单色频谱与全宽分段轨道，右上角切换为 **`UP NEXT · QUEUE`** 下一首预览卡片，彻底消除重复信息。
 
-### 2. 多格式视频导入与实时播放（桌面端 · [`src/video.c`](src/video.c)）
+### 2. 多格式视频导入与全屏播放（桌面端 &amp; Switch 双端 · [`src/video.c`](src/video.c)）
 - **支持 19 种视频格式**：`.mp4`、`.mkv`、`.mov`、`.avi`、`.webm`、`.flv`、`.m4v`、`.wmv`、`.ts`、`.m2ts`、`.mts`、`.mpg`、`.mpeg`、`.ogv`、`.3gp`、`.asf`、`.f4v`、`.vob`、`.rmvb`。
-- **双引擎解码与自动回退**：
+- **全平台原生解码引擎**：
   - **Windows 硬件加速路径**：原生 **Media Foundation**（自动读取 `MF_MT_MINIMUM_DISPLAY_APERTURE` 显示视口裁剪，杜绝非 16 像素对齐视频绿边）。
-  - **通用 FFmpeg 管道回退**：针对特殊封装/编码自动无缝切换（同时作为 macOS / Linux 视频后端），自动兼容完整版 `rawvideo` 与精简版 `image2pipe` 构建，并配合 `-f wav` 通用音频管道。
-- **多方式快捷导入与持久化**：支持多选文件对话框（`+` / `导入视频` 按钮或快捷键 `I`）、多文件/文件夹直接拖入、命令行传参，导入记录自动保存至 `imported_media.cfg`。
-- **影院级播放体验**：列表与置顶 Now Bar 均支持真实 16:9 视频首帧缩略图、主音频时钟同步（无声视频自动切换独立单调时钟）、暂停拖动实时预览帧、**影院全屏模式**（`F` 键或舞台右上展开键）、`0.5×–2.0×` 无漂移倍速，以及自动匹配同目录 **`.srt` / `.vtt` 外挂字幕**。
+  - **macOS / Linux / Windows 通用回退**：FFmpeg 管道后端，自动兼容完整版 `rawvideo` 与精简版 `image2pipe` 构建，并配合 `-f wav` 通用音频管道。
+  - **Nintendo Switch（`switch-ffmpeg`）**：静态链接 `libavformat` / `libavcodec`（Tegra X1 3 核多线程软解）/ `libswscale` / `libswresample`，自动扫描 `sdmc:/video/` 与 `sdmc:/music/`，独立提供 `视频` 筛选栏与真实首帧缩略图。
+- **真·全屏影院体验**：
+  - **桌面端**：**双击视频画面**、按 **`F`** 或点击舞台 **`⤢`** 展开键即可一键切换系统级无边框满屏全屏（`Esc` 还原窗口），鼠标移动自动唤出悬浮 HUD；支持 `0.5×–2.0×` 倍速、暂停拖动实时预览帧、多文件/文件夹导入（`I` / `+` / 拖放，自动持久化至 `imported_media.cfg`）及同目录 **`.srt` / `.vtt` 外挂字幕**。
+  - **Switch 端**：点选视频自动进入 **`1280×720` 纯黑满屏横屏影院模式**（若原本在竖屏会自动旋转至横屏，退出后还原方向），同步显示底部 **`.srt` / `.vtt` 外挂字幕**，3.5 秒自动隐藏 Onyx HUD（触屏或按任意手柄键唤醒），支持 Joy-Con 全功能快进退、调音与切集。
 
 ---
 
@@ -94,7 +100,7 @@
 
 - **无损音频与多格式视频全兼容**：
   - **桌面端**：FLAC（含 24-bit）、WAV、AIFF、MP3、OGG、M4A/ALAC、AAC、OPUS、WMA、APE、WV 以及 19 种视频封装格式。
-  - **Switch 端**：前台与后台均支持 FLAC（含 24-bit）、WAV、AIFF / AIFC、MP3、OGG (Vorbis)。
+  - **Switch 端（`Orpheus.nro` + `switch-ffmpeg`）**：前台支持 FLAC（含 24-bit）、WAV、AIFF / AIFC、MP3、OGG、M4A/ALAC、AAC、OPUS、WMA、APE、WV 与 **19 种多格式视频（`1280×720` 全屏影院）**；后台 `sys-triplayer` 支持 FLAC、WAV、AIFF、MP3、OGG。
 - **多源双语歌词与外挂字幕**：
   - 支持本地 `.lrc` / `.txt` / `.srt` / `.vtt`、音频内嵌标签、离线缓存及原生 HTTPS（`lrclib.net`）在线匹配，桌面端搭载物理弹簧双语歌词滚动。
 - **桌面端云端插件中心（Lua 5.4）**：
@@ -126,7 +132,7 @@
 | 文件名 | 平台 | 用途 |
 | :--- | :--- | :--- |
 | **`Orpheus-v1.3.0-Windows-x64.exe`** | Windows 10 / 11 (x64) | 零依赖单文件桌面版（多格式视频导入播放 + 无损音频 + Onyx Chapters UI + Lua 插件） |
-| **`Orpheus-v1.3.0-Switch.nro`** | Nintendo Switch | 掌机端 Onyx Chapters 播放器（横竖屏 16:9 海报 + Click Wheel + 双语歌词 + TriPlayer 接力） |
+| **`Orpheus-v1.3.0-Switch.nro`** | Nintendo Switch | 掌机端 Onyx Chapters 影音播放器（`1280×720` 全屏多格式视频 + `.srt`/`.vtt` 字幕 + 无损音乐 + TriPlayer 接力） |
 | **`TriPlayer-Fixed-v1.3.0-Switch.zip`** | Nintendo Switch | 修复版 `sys-triplayer`（`4200000000000FFF`）+ `ovl-TriPlayer.ovl`（仅需后台听歌时安装） |
 
 ### 2. Switch 部署到 SD 卡
@@ -145,7 +151,7 @@
    └── switch/.overlays/
        └── ovl-TriPlayer.ovl
    ```
-3. **完全重启 Switch 进入 Atmosphère**，将音乐放入 `sdmc:/music/`，在 Homebrew Menu 启动 **Orpheus** 即可。
+3. **完全重启 Switch 进入 Atmosphère**，将音乐放入 `sdmc:/music/`，将视频（及同名 `.srt`/`.vtt` 字幕）放入 `sdmc:/video/`（或 `sdmc:/music/`），在 Homebrew Menu 启动 **Orpheus** 即可。
 
 ---
 
@@ -157,25 +163,25 @@
 | :--- | :--- |
 | **`I`** 或点击 **`+` / 导入视频** / 拖放文件 | 导入多格式视频、音频、目录或 `.srt`/`.vtt`/`.lrc` 字幕歌词 |
 | **`Space`** | 播放 / 暂停 |
-| **`F`** 或点击舞台右上角展开键 | 切换影院全屏模式（`Esc` 退出） |
+| **`F`** / **双击视频画面** / **`⤢`** 展开键 | 一键切换系统级无边框满屏影院全屏（`Esc` 还原窗口） |
 | **`←` / `→`** | 上一首 / 下一首 |
 | **`↑` / `↓`** | 音量 ±5% |
 | **拖动分段轨道 / 点阵滑块** | 快进定位，或调节播放倍速（`0.5×–2.0×`）/ 音量 |
 
 ### Nintendo Switch 端
 
-| 按键 | 曲库列表页 | 沉浸播放 / 歌词页 |
-| :--- | :--- | :--- |
-| **`↑` / `↓` 或 左摇杆** | 上下选歌 | 十字键调节音量（±5%） |
-| **右摇杆 `↑` / `↓`** | 音量 ±5% | 音量 ±5% |
-| **左摇杆 `←` / `→`** | — | 快退 -10 秒 / 快进 +10 秒 |
-| **`A`** | 播放 / 暂停 | 播放 / 暂停 |
-| **`L` / `R` 或 `←` / `→`** | 上一曲 / 下一曲 | 上一曲 / 下一曲 |
-| **`X`** | 进入全屏播放与双语歌词 | 返回曲库 |
-| **`Y`** | 切换竖屏（`720×1280`）/ 横屏（`1280×720`） | 切换横竖屏 |
-| **`ZL` / `ZR`** | 收藏 / 切换 Onyx Dark &amp; Light 主题 | 收藏 / 切换主题 |
-| **`-`** | 软键盘搜歌 | 搜索曲库 |
-| **`+` / `HOME`** | 退出 / 自动移交 `sys-triplayer` | 同左 |
+| 按键 | 曲库列表页 | 沉浸播放 / 歌词页 | `1280×720` 视频全屏影院 |
+| :--- | :--- | :--- | :--- |
+| **`↑` / `↓` 或 左摇杆** | 上下选媒体 | 十字键调节音量（±5%） | `↑`/`↓` 音量 ±5% · 左摇杆 `←`/`→` 快进退 ±10 秒 |
+| **右摇杆 `↑` / `↓`** | 音量 ±5% | 音量 ±5% | 音量 ±5% |
+| **左摇杆 `←` / `→`** | — | 快退 -10 秒 / 快进 +10 秒 | 快退 -10 秒 / 快进 +10 秒（十字键 `←`/`→` 同效） |
+| **`A`** / **触屏点按** | 播放音频 / 视频直进全屏影院 | 播放 / 暂停（视频点画面进全屏） | 播放 / 暂停（同时唤醒 HUD） |
+| **`L` / `R`** | 上一项 / 下一项 | 上一项 / 下一项 | 上一集 / 下一集 |
+| **`B`** / **`X`** | `X` 进播放页 · `B` 退出弹窗 | 返回曲库 | 退出 `1280×720` 视频全屏 |
+| **`Y`** | 切换竖屏（`720×1280`）/ 横屏（`1280×720`） | 切换横竖屏 | *（自动锁定 `1280×720` 横屏，退出还原）* |
+| **`ZL` / `ZR`** | 收藏 / 切换 Onyx Dark &amp; Light 主题 | 收藏 / 切换主题 | — |
+| **`-`** | 软键盘搜索 | 搜索曲库 | — |
+| **`+` / `HOME`** | 退出 / 音频自动移交 `sys-triplayer` | 同左（仅音频） | 自动暂停视频 / 退出 |
 
 ---
 
@@ -192,7 +198,10 @@ make -f Makefile.desktop
 
 ```bash
 export DEVKITPRO=/opt/devkitpro
-export PATH="$DEVKITPRO/tools/bin:$DEVKITPRO/devkitA64/bin:$PATH"
+export PATH="$DEVKITPRO/tools/bin:$DEVKITPRO/devkitA64/bin:$DEVKITPRO/portlibs/switch/bin:$PATH"
+
+# 0. 安装 switch-ffmpeg（开启 Switch 多格式 1280x720 全屏视频解码）
+dkp-pacman -S --needed switch-pkg-config switch-ffmpeg
 
 # 1. Orpheus 主程序 (.nro)
 make clean && make -j$(nproc)

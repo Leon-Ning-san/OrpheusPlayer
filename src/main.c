@@ -16,6 +16,7 @@
 #include "lrc.h"
 #include "util.h"
 #include "decode.h"
+#include "video.h"
 #include "onyx_tokens.h"
 #include "onyx_ui.h"
 #ifdef __SWITCH__
@@ -194,15 +195,22 @@ typedef struct {
 #define VIEW_HOME     0
 #define VIEW_SEARCH   1
 #define VIEW_FAVORITE 2
+#define VIEW_VIDEO    3
 
 static Track* tracks = NULL;
 static int ntracks = 0;
 static int loaded_thumbs = 0;
+static int video_count = 0;
 
 static int ui_state = UI_LIST;
 static int view = VIEW_HOME;
 static int sel = 0;
 static int playing_idx = -1;
+static int playing_is_video = 0;
+static int video_only_paused = 0;
+static int cinema_full = 0;
+static float cinema_hud_timer = 0.0f;
+static int cinema_prev_ori = ORI_LAND;
 static int loading = 0;
 
 static Font* font = NULL;
@@ -300,7 +308,8 @@ static char search_q[128] = "";
 static int fav_count = 0;
 
 typedef struct { int x, y, w, h; } Rect;
-static Rect rc_tab_all, rc_tab_fav, rc_btn_rescan, rc_btn_mode, rc_btn_full, rc_p_vol_sld;
+static Rect rc_tab_all, rc_tab_vid, rc_tab_fav, rc_btn_rescan, rc_btn_mode, rc_btn_full, rc_p_vol_sld;
+static Rect rc_stage_expand, rc_cinema_exit, rc_cinema_play;
 static Rect rc_pod_card, rc_mini_bar, rc_empty_rescan, rc_p_back, rc_btn_fav_p;
 static Rect rc_btn_vol, rc_btn_ori, rc_btn_search, rc_btn_theme, rc_btn_diag, rc_btn_exit;
 static Rect rc_vol_box, rc_vol_minus, rc_vol_plus, rc_vol_mute, rc_vol_close;
@@ -571,6 +580,7 @@ static void rebuild_visible(void) {
     nvisible = 0;
     for (int i = 0; i < ntracks; i++) {
         if (view == VIEW_FAVORITE && !tracks[i].fav) continue;
+        if (view == VIEW_VIDEO && !dec_is_video(tracks[i].path)) continue;
         if (view == VIEW_SEARCH && search_q[0]) {
             char nm[256];
             basename_no_ext(tracks[i].path, nm, sizeof(nm));
@@ -701,11 +711,22 @@ static void hsv2rgb(float h, float s, float v, uint8_t* r, uint8_t* g, uint8_t* 
 }
 
 static void track_format_tag(const char* path, char* out, size_t cap) {
-    if (ci_ends_with(path, ".flac")) snprintf(out, cap, "FLAC");
+    if (ci_ends_with(path, ".mp4") || ci_ends_with(path, ".m4v")) snprintf(out, cap, "MP4");
+    else if (ci_ends_with(path, ".mkv")) snprintf(out, cap, "MKV");
+    else if (ci_ends_with(path, ".mov")) snprintf(out, cap, "MOV");
+    else if (ci_ends_with(path, ".avi")) snprintf(out, cap, "AVI");
+    else if (ci_ends_with(path, ".webm")) snprintf(out, cap, "WEBM");
+    else if (ci_ends_with(path, ".flv") || ci_ends_with(path, ".f4v")) snprintf(out, cap, "FLV");
+    else if (ci_ends_with(path, ".wmv") || ci_ends_with(path, ".asf")) snprintf(out, cap, "WMV");
+    else if (ci_ends_with(path, ".ts") || ci_ends_with(path, ".m2ts") || ci_ends_with(path, ".mts")) snprintf(out, cap, "TS");
+    else if (ci_ends_with(path, ".mpg") || ci_ends_with(path, ".mpeg") || ci_ends_with(path, ".vob")) snprintf(out, cap, "MPEG");
+    else if (ci_ends_with(path, ".ogv")) snprintf(out, cap, "OGV");
+    else if (ci_ends_with(path, ".3gp")) snprintf(out, cap, "3GP");
+    else if (ci_ends_with(path, ".rmvb")) snprintf(out, cap, "RMVB");
+    else if (ci_ends_with(path, ".flac")) snprintf(out, cap, "FLAC");
     else if (ci_ends_with(path, ".mp3")) snprintf(out, cap, "MP3");
-    else if (ci_ends_with(path, ".m4a") || ci_ends_with(path, ".alac")) snprintf(out, cap, "M4A");
+    else if (ci_ends_with(path, ".m4a") || ci_ends_with(path, ".alac") || ci_ends_with(path, ".m4b")) snprintf(out, cap, "M4A");
     else if (ci_ends_with(path, ".aac")) snprintf(out, cap, "AAC");
-    else if (ci_ends_with(path, ".mp4") || ci_ends_with(path, ".m4b")) snprintf(out, cap, "MP4");
     else if (ci_ends_with(path, ".opus")) snprintf(out, cap, "OPUS");
     else if (ci_ends_with(path, ".ogg") || ci_ends_with(path, ".oga")) snprintf(out, cap, "OGG");
     else if (ci_ends_with(path, ".wav") || ci_ends_with(path, ".wave")) snprintf(out, cap, "WAV");
@@ -714,7 +735,7 @@ static void track_format_tag(const char* path, char* out, size_t cap) {
     else if (ci_ends_with(path, ".caf")) snprintf(out, cap, "CAF");
     else if (ci_ends_with(path, ".ape")) snprintf(out, cap, "APE");
     else if (ci_ends_with(path, ".wv")) snprintf(out, cap, "WV");
-    else snprintf(out, cap, "AUDIO");
+    else snprintf(out, cap, "MEDIA");
 }
 
 static void draw_note(Canvas* c, int x, int y, int s, uint32_t col) {
@@ -909,7 +930,7 @@ static void scan_dir_limited(const char* dir, int depth, int max_depth, int* dir
 
         if (is_dir) {
             if (!should_skip_dir(e.d_name)) scan_dir_limited(path, depth + 1, max_depth, dir_budget, deadline_ns);
-        } else if (is_reg && dec_is_audio(path)) {
+        } else if (is_reg && dec_is_media(path)) {
             if (ntracks < MAX_TRACKS) {
                 snprintf(tracks[ntracks].path, sizeof(tracks[ntracks].path), "%s", path);
                 ntracks++;
@@ -971,8 +992,11 @@ static void scan_library(int notify) {
         }
     } else {
         plat_mkdir_p("sdmc:/music");
+        plat_mkdir_p("sdmc:/video");
         const char* roots[] = {
             "sdmc:/music", "sdmc:/Music", "sdmc:/Musics",
+            "sdmc:/video", "sdmc:/Video", "sdmc:/videos", "sdmc:/Videos",
+            "sdmc:/Movies", "sdmc:/movies", "sdmc:/视频", "sdmc:/电影",
             "sdmc:/Songs", "sdmc:/Audio", "sdmc:/Playlist",
             "sdmc:/Downloads", "sdmc:/MP3", "sdmc:/FLAC",
             "sdmc:/音乐", "sdmc:/歌曲", "sdmc:/CloudMusic", "sdmc:/QQMusic",
@@ -1012,6 +1036,10 @@ static void scan_library(int notify) {
         }
     }
 
+    video_count = 0;
+    for (int i = 0; i < ntracks; i++) {
+        if (dec_is_video(tracks[i].path)) video_count++;
+    }
     load_favorites();
     scroll_px = 0;
     scroll_target = 0;
@@ -1036,6 +1064,16 @@ static void ensure_track_meta(int idx, int full_scan) {
 
     if (!t->thumb)     t->thumb     = (uint32_t*)calloc(THUMB_W * THUMB_H, 4);
     if (!t->thumb_pod) t->thumb_pod = (uint32_t*)calloc(POD_ART_W * POD_ART_H, 4);
+
+    if (dec_is_video(t->path)) {
+        if (t->thumb && video_extract_thumb(t->path, t->thumb, THUMB_W, THUMB_H, NULL)) {
+            if (t->thumb_pod) onyx_fit_16x9(t->thumb, THUMB_W, THUMB_H, t->thumb_pod, POD_ART_W, POD_ART_H, 1);
+        } else {
+            if (t->thumb)     make_default_poster(t->thumb,     THUMB_W,   THUMB_H,   t->path);
+            if (t->thumb_pod) make_default_poster(t->thumb_pod, POD_ART_W, POD_ART_H, t->path);
+        }
+        return;
+    }
 
     if (full_scan) meta_load(t->path, &t->meta);
     else meta_load_quick(t->path, &t->meta);
@@ -1133,6 +1171,56 @@ static void sync_player_covers(void) {
     cover_ready = 1;
 }
 
+static double active_media_dur(void) {
+    double ad = audio_duration();
+    if (ad > 0.1) return ad;
+    return playing_is_video ? video_duration() : 0.0;
+}
+
+static double active_media_pos(void) {
+    if (audio_status() == 2) return audio_position();
+    return playing_is_video ? video_position() : 0.0;
+}
+
+static int active_media_paused(void) {
+    if (audio_status() == 2) return audio_paused();
+    return playing_is_video ? video_only_paused : 1;
+}
+
+static void toggle_active_pause(void) {
+    if (audio_status() == 2) {
+        if (audio_paused()) audio_resume();
+        else audio_pause();
+    } else if (playing_is_video && video_is_ready()) {
+        video_only_paused = !video_only_paused;
+    }
+}
+
+static void seek_active_media(double sec) {
+    double d = active_media_dur();
+    if (sec < 0.0) sec = 0.0;
+    if (d > 0.5 && sec > d - 0.25) sec = d - 0.25;
+    if (audio_status() == 2) audio_seek(sec);
+    if (playing_is_video && video_is_active()) video_seek(sec);
+}
+
+static void enter_cinema_full(void) {
+    if (!playing_is_video) return;
+    if (!cinema_full) {
+        cinema_prev_ori = ori;
+        if (ori != ORI_LAND) apply_orientation(ORI_LAND);
+        cinema_full = 1;
+        ui_state = UI_PLAYER;
+    }
+    cinema_hud_timer = 3.5f;
+}
+
+static void exit_cinema_full(void) {
+    if (!cinema_full) return;
+    cinema_full = 0;
+    if (cinema_prev_ori != ori) apply_orientation(cinema_prev_ori);
+}
+
 static void load_track(int idx) {
     if (idx < 0 || idx >= ntracks) return;
     touch_scrub = 0;
@@ -1140,7 +1228,16 @@ static void load_track(int idx) {
     capture_fade();
     playing_idx = idx;
     loading = 1;
+    video_only_paused = 0;
+
+    video_close();
+    playing_is_video = dec_is_video(tracks[idx].path);
+    if (cinema_full && !playing_is_video) exit_cinema_full();
+
     audio_play(tracks[idx].path);
+    if (playing_is_video) {
+        if (video_open(tracks[idx].path) != 0) playing_is_video = 0;
+    }
 
     if (!tracks[idx].meta_state) ensure_track_meta(idx, 1);
 
@@ -1158,6 +1255,8 @@ static void load_track(int idx) {
     if (cover_src) {
         if (meta.art && meta.art_w > 8 && meta.art_h > 8) {
             onyx_fit_16x9((const uint32_t*)meta.art, meta.art_w, meta.art_h, cover_src, COVER_SRC_W, COVER_SRC_H, 1);
+        } else if (tracks[idx].thumb) {
+            onyx_fit_16x9(tracks[idx].thumb, THUMB_W, THUMB_H, cover_src, COVER_SRC_W, COVER_SRC_H, 1);
         } else {
             make_default_poster(cover_src, COVER_SRC_W, COVER_SRC_H, tracks[idx].path);
         }
@@ -1175,34 +1274,41 @@ static void load_track(int idx) {
 }
 
 static void toggle_fullscreen_player(void) {
+    if (cinema_full) {
+        exit_cinema_full();
+        return;
+    }
     if (ui_state == UI_PLAYER) {
         switch_page(UI_LIST);
         sel = playing_idx >= 0 ? playing_idx : sel;
         rebuild_visible();
     } else {
         if (playing_idx >= 0) {
-            switch_page(UI_PLAYER);
+            if (playing_is_video) enter_cinema_full();
+            else switch_page(UI_PLAYER);
         } else if (nvisible > 0 && !loading) {
             int idx = (sel >= 0) ? sel : vis_at(0);
             if (idx >= 0) {
                 load_track(idx);
-                switch_page(UI_PLAYER);
+                if (playing_is_video) enter_cinema_full();
+                else switch_page(UI_PLAYER);
             }
         } else {
-            show_toast("暂无曲目，请先扫描 SD 卡");
+            show_toast("暂无媒体，请先放入 sdmc:/music 或 sdmc:/video");
         }
     }
 }
 
-// 列表就地播放（A 键 / 点按列表曲目 / 转盘中心确认：不跳进全屏！）
+// 列表就地播放（A 键 / 点按列表曲目 / 转盘中心确认；视频再次点按可进全屏）
 static void play_or_toggle_in_list(int idx) {
     if (idx < 0 || idx >= ntracks || loading) return;
     sel = idx;
     if (playing_idx == idx) {
-        if (audio_paused()) audio_resume();
-        else audio_pause();
+        if (playing_is_video) enter_cinema_full();
+        else toggle_active_pause();
     } else {
         load_track(idx);
+        if (playing_is_video) enter_cinema_full();
     }
 }
 
@@ -1237,7 +1343,7 @@ static int in_rc(int x, int y, Rect r) {
 }
 
 static double calc_scrub_sec(int x, int x0, int x1) {
-    double d = audio_duration();
+    double d = active_media_dur();
     if (d <= 0 || x1 <= x0) return 0.0;
     if (x < x0) x = x0;
     if (x > x1) x = x1;
@@ -1405,7 +1511,7 @@ static void trigger_wheel_zone(int zone) {
             }
         } else {
             if (playing_idx >= 0) {
-                if (audio_paused()) audio_resume(); else audio_pause();
+                toggle_active_pause();
             }
         }
     } else if (zone == 1) {
@@ -1426,7 +1532,7 @@ static void trigger_wheel_zone(int zone) {
     } else if (zone == 3) {
         // 下键 >|| 播放/暂停
         if (playing_idx >= 0) {
-            if (audio_paused()) audio_resume(); else audio_pause();
+            toggle_active_pause();
         } else if (nvisible > 0) {
             play_or_toggle_in_list(sel >= 0 ? sel : vis_at(0));
         }
@@ -1582,6 +1688,7 @@ static int bg_handoff_session(int allow_paused) {
 #ifdef __SWITCH__
     if (!bg_refresh_connection()) return 0;
     if (playing_idx < 0 || playing_idx >= ntracks) return 0;
+    if (playing_is_video) return 0;
     int was_paused = audio_paused();
     if (!allow_paused && was_paused) return 0;
 
@@ -1600,9 +1707,12 @@ static int bg_handoff_session(int allow_paused) {
     if (end > ntracks) end = ntracks;
 
     int32_t bg_idx = -1;
+    int32_t added = 0;
     for (int i = start; i < end; i++) {
-        if (i == playing_idx) bg_idx = (int32_t)(i - start);
+        if (dec_is_video(tracks[i].path)) continue;
+        if (i == playing_idx) bg_idx = added;
         tri_ipc_queue_add(tracks[i].path);
+        added++;
     }
 
     tri_ipc_set_volume(audio_volume());
@@ -1689,7 +1799,10 @@ static void on_switch_applet_hook(AppletHookType hook, void* param) {
     if (hook == AppletHookType_OnFocusState) {
         AppletFocusState fs = appletGetFocusState();
         if (fs != AppletFocusState_InFocus) {
-            if (bg_auto_handoff && !g_bg_handed_off && playing_idx >= 0 && !audio_paused()) {
+            if (playing_is_video) {
+                if (audio_status() == 2 && !audio_paused()) audio_pause();
+                video_only_paused = 1;
+            } else if (bg_auto_handoff && !g_bg_handed_off && playing_idx >= 0 && !audio_paused()) {
                 bg_handoff_session(0);
             }
         } else {
@@ -1861,6 +1974,7 @@ static void handle_touch_list(TouchInfo* t) {
     if (handle_common_touch(x, y)) return;
 
     if (in_rc(x, y, rc_tab_all))  { search_q[0] = 0; set_view(VIEW_HOME); return; }
+    if (in_rc(x, y, rc_tab_vid))  { set_view(view == VIEW_VIDEO ? VIEW_HOME : VIEW_VIDEO); return; }
     if (in_rc(x, y, rc_tab_fav))  { set_view(view == VIEW_FAVORITE ? VIEW_HOME : VIEW_FAVORITE); return; }
     if (in_rc(x, y, rc_btn_rescan)) { scan_library(1); return; }
     if (in_rc(x, y, rc_empty_rescan)) {
@@ -1896,7 +2010,7 @@ static void handle_touch_player(TouchInfo* t) {
         if (t->up) {
             scrub_preview_sec = calc_scrub_sec(t->x, ui_px0, ui_px1);
             touch_scrub = 0;
-            audio_seek(scrub_preview_sec);
+            seek_active_media(scrub_preview_sec);
             return;
         }
         touch_scrub = 0;
@@ -1937,15 +2051,20 @@ static void handle_touch_player(TouchInfo* t) {
         cycle_play_mode();
         return;
     }
+    if (in_rc(x, y, rc_stage_expand) && playing_is_video) {
+        enter_cinema_full();
+        return;
+    }
     if (in_rect(x, y, ui_px0 - 12, ui_py - 20, ui_px1 - ui_px0 + 24, 48)) {
-        if (audio_duration() > 0) {
+        if (active_media_dur() > 0) {
             touch_scrub = 1;
             scrub_preview_sec = calc_scrub_sec(x, ui_px0, ui_px1);
         }
         return;
     }
     if (ui_cover_w > 0 && ui_cover_h > 0 && in_rect(x, y, ui_cover_x, ui_cover_y, ui_cover_w, ui_cover_h)) {
-        if (audio_paused()) audio_resume(); else audio_pause();
+        if (playing_is_video) enter_cinema_full();
+        else toggle_active_pause();
     }
 }
 
@@ -2185,8 +2304,9 @@ static void draw_list(void) {
     rc_empty_rescan = (Rect){ 0, 0, 0, 0 };
 
     /* 独立筛选胶囊行（与顶栏 Orpheus 标题彻底分行，绝不重叠） */
-    char all_l[32], fav_l[32];
+    char all_l[32], vid_l[32], fav_l[32];
     snprintf(all_l, sizeof(all_l), "全部 %d", ntracks);
+    snprintf(vid_l, sizeof(vid_l), "视频 %d", video_count);
     snprintf(fav_l, sizeof(fav_l), "喜欢 %d", fav_count);
 
     const char* bg_lbl = g_bg_available ? (bg_auto_handoff ? "后台:开" : "后台:关") : "后台听歌";
@@ -2194,6 +2314,8 @@ static void draw_list(void) {
         int sy = LCD_Y + 52, tx = LCD_X + 14;
         draw_m3_tab(&rc_tab_all, tx, sy, 32, 13.0f, all_l, view == VIEW_HOME, 0);
         tx += rc_tab_all.w + 8;
+        draw_m3_tab(&rc_tab_vid, tx, sy, 32, 13.0f, vid_l, view == VIEW_VIDEO, 0);
+        tx += rc_tab_vid.w + 8;
         draw_m3_tab(&rc_tab_fav, tx, sy, 32, 13.0f, fav_l, view == VIEW_FAVORITE, 0);
         tx += rc_tab_fav.w + 8;
         draw_m3_tab(&rc_btn_rescan, tx, sy, 32, 13.0f, "扫描", 0, 0);
@@ -2207,6 +2329,8 @@ static void draw_list(void) {
         int sy = LCD_Y + 52, tx = LCD_X + 16;
         draw_m3_tab(&rc_tab_all, tx, sy, 32, 13.0f, all_l, view == VIEW_HOME, 0);
         tx += rc_tab_all.w + 6;
+        draw_m3_tab(&rc_tab_vid, tx, sy, 32, 13.0f, vid_l, view == VIEW_VIDEO, 0);
+        tx += rc_tab_vid.w + 6;
         draw_m3_tab(&rc_tab_fav, tx, sy, 32, 13.0f, fav_l, view == VIEW_FAVORITE, 0);
         tx += rc_tab_fav.w + 6;
         draw_m3_tab(&rc_btn_rescan, tx, sy, 32, 13.0f, "扫描", 0, 0);
@@ -2462,12 +2586,141 @@ static void draw_lcd_progress(int py, double pos, double dur) {
     draw_text_right_bold(screen, font, 12.5f, ui_px1, py + 18, C_TXT3, t2);
 }
 
+static void draw_cinema_full(void) {
+    canvas_clear(screen, ONYX_COL_PAGE);
+    rc_cinema_exit = rc_cinema_play = (Rect){ 0, 0, 0, 0 };
+
+    const uint32_t* vpx = NULL;
+    int vw = 0, vh = 0;
+    if (playing_is_video && video_lock_frame(&vpx, &vw, &vh)) {
+        float ar = (float)vw / (float)vh;
+        int dw = SCR_W, dh = (int)((float)SCR_W / ar + 0.5f);
+        if (dh > SCR_H) { dh = SCR_H; dw = (int)((float)SCR_H * ar + 0.5f); }
+        blit_rgb_round_fit(screen, (SCR_W - dw) / 2, (SCR_H - dh) / 2, dw, dh, vpx, vw, vh, 0);
+        video_unlock_frame();
+    } else if (cover_land) {
+        blit_rgb_round_fit(screen, 0, 0, SCR_W, SCR_H, cover_land, COVER_LAND_W, COVER_LAND_H, 0);
+    }
+
+    double pos = touch_scrub ? scrub_preview_sec : active_media_pos();
+    double dur = active_media_dur();
+    if (dur > 0.0 && pos > dur) pos = dur;
+    int hud_vis = (cinema_hud_timer > 0.0f || active_media_paused() || touch_scrub) ? 1 : 0;
+
+    /* Live .srt / .vtt / .lrc subtitle bar */
+    if (lyr && lyr->n > 0) {
+        int act = lyr->unsynced
+            ? (dur > 0.0 && lyr->n > 1 ? (int)((pos / dur) * (double)(lyr->n - 1)) : 0)
+            : lyrics_index(lyr, pos);
+        if (act < 0) act = 0;
+        if (act >= lyr->n) act = lyr->n - 1;
+        const char* st = lyr->lines[act].text;
+        if (st && st[0]) {
+            int sw = text_width_bold(font, 20.0f, st) + 34;
+            if (sw > SCR_W - 80) sw = SCR_W - 80;
+            int sx = (SCR_W - sw) / 2;
+            int sy = hud_vis ? (SCR_H - 152) : (SCR_H - 68);
+            fill_round_rect_aa_a(screen, sx, sy, sw, 42, 12, COL(0, 0, 0, 255), 184);
+            draw_text_centered_bold(screen, font, 20.0f, sx + 12, sx + sw - 12, sy + 9, ONYX_COL_WHITE, st);
+        }
+    }
+
+    if (hud_vis) {
+        /* Top scrim & bar: Exit [B] + Title + Resolution/FPS badge */
+        fill_rect_a(screen, 0, 0, SCR_W, 74, COL(0, 0, 0, 255), 148);
+        rc_cinema_exit = (Rect){ 20, 18, 126, 38 };
+        fill_round_rect_aa(screen, rc_cinema_exit.x, rc_cinema_exit.y, rc_cinema_exit.w, rc_cinema_exit.h, 19, ONYX_COL_KEY);
+        draw_text_centered_bold(screen, font, 14.0f, rc_cinema_exit.x, rc_cinema_exit.x + rc_cinema_exit.w,
+                                rc_cinema_exit.y + 10, ONYX_COL_WHITE, "✕ 退出 [B]");
+        draw_text_max_bold(screen, font, 20.0f, 162, 23, ONYX_COL_WHITE, p_title, SCR_W - 380);
+
+        char vbadge[64];
+        if (video_src_height() > 0) {
+            snprintf(vbadge, sizeof(vbadge), "%s · %dp · %.0ffps", p_fmt, video_src_height(), (double)video_fps());
+        } else {
+            snprintf(vbadge, sizeof(vbadge), "%s · Switch FFmpeg", p_fmt);
+        }
+        draw_text_right_bold(screen, font, 13.0f, SCR_W - 22, 29, ONYX_COL_INK_2, vbadge);
+
+        /* Bottom floating Onyx HUD capsule: White Play Disc + 8-segment Notched Rail */
+        int hw = SCR_W - 120;
+        int hx = 60, hy = SCR_H - 96, hh = 76;
+        fill_round_rect_aa_a(screen, hx, hy, hw, hh, ONYX_R_NOW_BAR, COL(23, 23, 26, 255), 224);
+
+        rc_cinema_play = (Rect){ hx + 16, hy + 16, 44, 44 };
+        fill_ellipse_aa(screen, rc_cinema_play.x + 22, rc_cinema_play.y + 22, 22, 22, ONYX_COL_WHITE);
+        if (active_media_paused()) onyx_ico_play(screen, rc_cinema_play.x + 22, rc_cinema_play.y + 22, 16, ONYX_COL_ON_WHITE);
+        else                       onyx_ico_pause(screen, rc_cinema_play.x + 22, rc_cinema_play.y + 22, 15, ONYX_COL_ON_WHITE);
+
+        ui_px0 = hx + 76;
+        ui_px1 = hx + hw - 24;
+        ui_py  = hy + 34;
+        char t1[20], t2[20];
+        fmt_time(pos, t1, sizeof(t1));
+        fmt_time(dur, t2, sizeof(t2));
+        draw_text_bold(screen, font, 12.0f, ui_px0, hy + 13, ONYX_COL_INK_2, t1);
+        draw_text_right_bold(screen, font, 12.0f, ui_px1, hy + 13, ONYX_COL_INK_2, t2);
+        float frac = (dur > 0.1) ? clampf((float)(pos / dur), 0.0f, 1.0f) : 0.0f;
+        onyx_draw_notched_rail(screen, ui_px0, ui_py, ui_px1 - ui_px0, ONYX_RAIL_H, ONYX_RAIL_GAP,
+                               8, NULL, frac, 1, ONYX_COL_WHITE, ONYX_COL_LIFT);
+
+        draw_text_centered(screen, font, 11.5f, ui_px0, ui_px1, hy + 52, ONYX_COL_INK_3,
+                           "A 播放/暂停 · 方向键/摇杆 ±10秒 · 右摇杆调音 · L/R 切集 · B 退出全屏");
+    }
+}
+
+static void handle_cinema_input(TouchInfo* t, uint64_t down, uint64_t rep) {
+    if (down || rep || t->down || t->held) cinema_hud_timer = 3.5f;
+
+    if (touch_scrub) {
+        if (t->held || t->down) {
+            scrub_preview_sec = calc_scrub_sec(t->x, ui_px0, ui_px1);
+            return;
+        }
+        if (t->up) {
+            scrub_preview_sec = calc_scrub_sec(t->x, ui_px0, ui_px1);
+            touch_scrub = 0;
+            seek_active_media(scrub_preview_sec);
+            return;
+        }
+        touch_scrub = 0;
+    }
+
+    if (down & (BTN_B | BTN_X)) { exit_cinema_full(); return; }
+    if (down & BTN_A) { toggle_active_pause(); return; }
+    if (down & BTN_L) { step_track_dir(-1); return; }
+    if (down & BTN_R) { step_track_dir(+1); return; }
+    if (rep & (BTN_LEFT | BTN_STICK_L_LEFT))   { seek_active_media(active_media_pos() - 10.0); return; }
+    if (rep & (BTN_RIGHT | BTN_STICK_L_RIGHT)) { seek_active_media(active_media_pos() + 10.0); return; }
+    if (rep & (BTN_UP | BTN_STICK_R_UP)) {
+        audio_set_volume(audio_volume() + 0.05f); save_settings(); vol_overlay_timer = 70; return;
+    }
+    if (rep & (BTN_DOWN | BTN_STICK_R_DOWN)) {
+        audio_set_volume(audio_volume() - 0.05f); save_settings(); vol_overlay_timer = 70; return;
+    }
+
+    if (t->down) {
+        if (in_rc(t->x, t->y, rc_cinema_exit)) { exit_cinema_full(); return; }
+        if (in_rc(t->x, t->y, rc_cinema_play)) { toggle_active_pause(); return; }
+        if (ui_px1 > ui_px0 && in_rect(t->x, t->y, ui_px0 - 12, ui_py - 20, ui_px1 - ui_px0 + 24, 48)) {
+            if (active_media_dur() > 0.1) {
+                touch_scrub = 1;
+                scrub_preview_sec = calc_scrub_sec(t->x, ui_px0, ui_px1);
+            }
+            return;
+        }
+        toggle_active_pause();
+    }
+}
+
 static void draw_player(void) {
+    if (cinema_full) { draw_cinema_full(); return; }
+    rc_stage_expand = (Rect){ 0, 0, 0, 0 };
     char top_info[64];
     snprintf(top_info, sizeof(top_info), "%s · %d/%d · %s",
              p_fmt[0] ? p_fmt : "AUDIO",
              playing_idx >= 0 ? playing_idx + 1 : 0, ntracks,
-             audio_paused() ? "已暂停" : "播放中");
+             active_media_paused() ? "已暂停" : "播放中");
 
     draw_lcd_shell("正在播放", top_info, 1);
     rc_tab_all = rc_tab_fav = rc_btn_rescan = rc_empty_rescan = rc_mini_bar = rc_btn_full = (Rect){ 0, 0, 0, 0 };
@@ -2483,18 +2736,30 @@ static void draw_player(void) {
     draw_m3_tab(&rc_btn_bg, bx + 106, by, 30, 13.0f, bg_plbl, g_bg_available && bg_auto_handoff, 0);
 
     int fav_on = (playing_idx >= 0 && tracks[playing_idx].fav);
-    double pos = touch_scrub ? scrub_preview_sec : audio_position();
-    double dur = audio_duration();
+    double pos = touch_scrub ? scrub_preview_sec : active_media_pos();
+    double dur = active_media_dur();
     if (dur > 0 && pos > dur) pos = dur;
 
     if (!portrait()) {
         /* Switch 1280x720 横屏专用双栏播放器：
-         * 左子栏 (368px)：16:9 舞台海报 + 24pt 重体标题 + 操作键 + 点阵音量条
+         * 左子栏 (368px)：16:9 实时视频/舞台海报 + 24pt 重体标题 + 操作键 + 点阵音量条
          * 右子栏 (416px)：全高双语歌词 / Onyx 单色频谱（彻底消除空白区域） */
         int cx = LCD_X + 12, cy = LCD_Y + 62;
         ui_cover_x = cx; ui_cover_y = cy; ui_cover_w = COVER_LAND_W; ui_cover_h = COVER_LAND_H; ui_cover_sz = COVER_LAND_H;
 
-        if (cover_land) blit_rgb_round(screen, cx, cy, cover_land, COVER_LAND_W, COVER_LAND_H, ONYX_R_STAGE);
+        const uint32_t* vpx = NULL;
+        int vw = 0, vh = 0;
+        if (playing_is_video && video_lock_frame(&vpx, &vw, &vh)) {
+            blit_rgb_round_fit(screen, cx, cy, COVER_LAND_W, COVER_LAND_H, vpx, vw, vh, ONYX_R_STAGE);
+            video_unlock_frame();
+        } else if (cover_land) {
+            blit_rgb_round(screen, cx, cy, cover_land, COVER_LAND_W, COVER_LAND_H, ONYX_R_STAGE);
+        }
+        if (playing_is_video) {
+            rc_stage_expand = (Rect){ cx + COVER_LAND_W - 48, cy + 10, 38, 38 };
+            fill_round_rect_aa_a(screen, rc_stage_expand.x, rc_stage_expand.y, 38, 38, ONYX_R_STAGE_KEY, COL(0, 0, 0, 255), 118);
+            onyx_ico_expand(screen, rc_stage_expand.x + 19, rc_stage_expand.y + 19, 14, ONYX_COL_WHITE);
+        }
         /* Bottom-left black-48% status capsule on 16:9 Stage Poster */
         char st_pill[48];
         snprintf(st_pill, sizeof(st_pill), "%s · %d/%d", p_fmt[0] ? p_fmt : "AUDIO",
@@ -2540,7 +2805,10 @@ static void draw_player(void) {
         } else if (lyrics_online_busy(g_lyr_req_id)) {
             draw_text_max_bold(screen, font, 11.5f, cx, sld_y + 54, C_TXT2, "正在联网匹配歌词 (LRCLIB)…", COVER_LAND_W);
         } else {
-            draw_text_max_bold(screen, font, 11.5f, cx, sld_y + 54, C_TXT3, "点击封面暂停/播放 · 拖动滑块调音量", COVER_LAND_W);
+            draw_text_max_bold(screen, font, 11.5f, cx, sld_y + 54, C_TXT3,
+                               playing_is_video ? "点击画面进入 1280×720 全屏 · 拖动滑块调音量"
+                                                : "点击封面暂停/播放 · 拖动滑块调音量",
+                               COVER_LAND_W);
         }
 
         /* Right Sub-Column: Full-Height Synced Lyrics / Onyx Monochrome Spectrum */
@@ -2562,7 +2830,19 @@ static void draw_player(void) {
         int cx = LCD_X + 20, cy = LCD_Y + 66;
         ui_cover_x = cx; ui_cover_y = cy; ui_cover_w = COVER_PORT_W; ui_cover_h = COVER_PORT_H; ui_cover_sz = COVER_PORT_H;
 
-        if (cover_port) blit_rgb_round(screen, cx, cy, cover_port, COVER_PORT_W, COVER_PORT_H, ONYX_R_TILE);
+        const uint32_t* pvpx = NULL;
+        int pvw = 0, pvh = 0;
+        if (playing_is_video && video_lock_frame(&pvpx, &pvw, &pvh)) {
+            blit_rgb_round_fit(screen, cx, cy, COVER_PORT_W, COVER_PORT_H, pvpx, pvw, pvh, ONYX_R_TILE);
+            video_unlock_frame();
+        } else if (cover_port) {
+            blit_rgb_round(screen, cx, cy, cover_port, COVER_PORT_W, COVER_PORT_H, ONYX_R_TILE);
+        }
+        if (playing_is_video) {
+            rc_stage_expand = (Rect){ cx + COVER_PORT_W - 44, cy + 8, 36, 36 };
+            fill_round_rect_aa_a(screen, rc_stage_expand.x, rc_stage_expand.y, 36, 36, ONYX_R_STAGE_KEY, COL(0, 0, 0, 255), 118);
+            onyx_ico_expand(screen, rc_stage_expand.x + 18, rc_stage_expand.y + 18, 13, ONYX_COL_WHITE);
+        }
 
         int rx = cx + COVER_PORT_W + 20, rx1 = LCD_X + LCD_W - 20, rw = rx1 - rx;
         float tpx = text_width_bold(font, 22.0f, p_title) > rw ? 18.0f : 22.0f;
@@ -2576,7 +2856,8 @@ static void draw_player(void) {
         } else if (lyrics_online_busy(g_lyr_req_id)) {
             draw_text_max(screen, font, 12.0f, rx, cy + 64, C_TXT2, "正在联网匹配歌词…", rw);
         } else {
-            draw_text_max(screen, font, 12.0f, rx, cy + 64, C_TXT3, "点封面暂停/播放", rw);
+            draw_text_max(screen, font, 12.0f, rx, cy + 64, C_TXT3,
+                          playing_is_video ? "点画面横屏全屏看视频" : "点封面暂停/播放", rw);
         }
 
         int pkw = (rw - 10) / 2;
@@ -2600,7 +2881,7 @@ static void draw_player(void) {
         draw_lcd_progress(py, pos, dur);
     }
 
-    if (audio_status() == 3) {
+    if (audio_status() == 3 && !(playing_is_video && video_is_ready())) {
         draw_text_centered(screen, font, 20, LCD_X, LCD_X + LCD_W, LCD_Y + LCD_H / 2 - 28,
                            C_HEART, "解码失败：文件不支持或损坏");
     }
@@ -3231,7 +3512,7 @@ static void handle_desktop_input(TouchInfo* t, uint64_t down, uint64_t rep, int 
         if (t->up) {
             scrub_preview_sec = calc_scrub_sec(t->x, ui_px0, ui_px1);
             touch_scrub = 0;
-            audio_seek(scrub_preview_sec);
+            seek_active_media(scrub_preview_sec);
             return;
         }
         touch_scrub = 0;
@@ -3714,7 +3995,7 @@ static void ui_list_input(uint64_t down, uint64_t rep) {
 
 static void ui_player_input(uint64_t down, uint64_t rep) {
     if (down & BTN_A) {
-        if (audio_paused()) audio_resume(); else audio_pause();
+        toggle_active_pause();
     }
     if (down & BTN_B) {
         switch_page(UI_LIST);
@@ -3725,12 +4006,10 @@ static void ui_player_input(uint64_t down, uint64_t rep) {
         if (playing_idx >= 0) toggle_fav(playing_idx);
     }
     if (rep & BTN_STICK_L_LEFT) {
-        double p = audio_position() - 10.0;
-        if (p < 0) p = 0;
-        audio_seek(p);
+        seek_active_media(active_media_pos() - 10.0);
     }
     if (rep & (BTN_STICK_L_RIGHT | BTN_STICK_R_RIGHT)) {
-        audio_seek(audio_position() + 10.0);
+        seek_active_media(active_media_pos() + 10.0);
     }
     if (rep & (BTN_UP | BTN_STICK_R_UP)) {
         audio_set_volume(audio_volume() + 0.05f);
@@ -3753,6 +4032,7 @@ int main(int argc, char** argv) {
     if (audio_init() != 0) {
         // 音频设备异常时仍允许进入 UI 自检
     }
+    video_init();
     load_settings();
     {
         char lcache[580];
@@ -3819,7 +4099,7 @@ int main(int argc, char** argv) {
             BTN_STICK_R_UP | BTN_STICK_R_DOWN | BTN_STICK_R_LEFT | BTN_STICK_R_RIGHT);
 
         if (down & BTN_PLUS) {
-            if (!be_is_desktop() && g_bg_available && bg_auto_handoff && playing_idx >= 0 && !audio_paused()) {
+            if (!be_is_desktop() && g_bg_available && bg_auto_handoff && playing_idx >= 0 && !playing_is_video && !audio_paused()) {
                 bg_handoff_and_exit();
             }
             break;
@@ -3916,31 +4196,43 @@ int main(int argc, char** argv) {
                     }
                 }
 
-                if (down & BTN_Y) toggle_orientation();
-                if (down & BTN_X) toggle_fullscreen_player();
-                if (down & BTN_ZR) cycle_theme();
-                if (down & BTN_MINUS) open_search_keyboard();
-
-                if (down & (BTN_LEFT | BTN_L))  step_track_dir(-1);
-                if (down & (BTN_RIGHT | BTN_R)) step_track_dir(+1);
-
-                if (ui_state == UI_LIST) {
-                    if (down & BTN_B) {
-                        show_exit_confirm = 1;
-                        trigger_modal_fade();
-                    } else {
-                        ui_list_input(down, rep);
-                        handle_touch_list(&touch_now);
-                    }
+                if (cinema_full) {
+                    handle_cinema_input(&touch_now, down, rep);
                 } else {
-                    ui_player_input(down, rep);
-                    handle_touch_player(&touch_now);
+                    if (down & BTN_Y) toggle_orientation();
+                    if (down & BTN_X) toggle_fullscreen_player();
+                    if (down & BTN_ZR) cycle_theme();
+                    if (down & BTN_MINUS) open_search_keyboard();
+
+                    if (down & (BTN_LEFT | BTN_L))  step_track_dir(-1);
+                    if (down & (BTN_RIGHT | BTN_R)) step_track_dir(+1);
+
+                    if (ui_state == UI_LIST) {
+                        if (down & BTN_B) {
+                            show_exit_confirm = 1;
+                            trigger_modal_fade();
+                        } else {
+                            ui_list_input(down, rep);
+                            handle_touch_list(&touch_now);
+                        }
+                    } else {
+                        ui_player_input(down, rep);
+                        handle_touch_player(&touch_now);
+                    }
                 }
             }
         }
         if (g_want_exit) break;
 
-        if (audio_finished() && playing_idx >= 0 && !loading) {
+        if (playing_is_video && video_is_active()) {
+            int aready = (audio_status() == 2) ? 1 : 0;
+            video_sync(aready ? audio_position() : 0.0, aready, active_media_paused(), 1.0f);
+        }
+        if (cinema_full && cinema_hud_timer > 0.0f) {
+            cinema_hud_timer -= (float)g_dt;
+            if (cinema_hud_timer < 0.0f) cinema_hud_timer = 0.0f;
+        }
+        if ((audio_finished() || video_finished()) && playing_idx >= 0 && !loading) {
             load_track(pick_next(playing_idx, 0));
         }
 
@@ -4054,6 +4346,7 @@ int main(int argc, char** argv) {
     }
 
     lyrics_shutdown_online();
+    video_exit();
     audio_exit();
 #ifdef __SWITCH__
     appletUnhook(&g_applet_hook);
