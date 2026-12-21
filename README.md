@@ -12,7 +12,7 @@
   </p>
 
   <p>
-    <em>Onyx Chapters Design System × Multi-Format Video Playback &amp; Subtitles × Lossless Audio × Desktop &amp; Nintendo Switch (<code>1280×720</code> Landscape + <code>720×1280</code> Portrait) × Fixed TriPlayer Background Audio</em>
+    <em>Onyx Chapters Design System × Multi-Format Video Playback &amp; Subtitles × Lossless Audio × Desktop &amp; Nintendo Switch (<code>1280×720</code> Cinema / Landscape + <code>720×1280</code> Portrait)</em>
   </p>
 
   <p>
@@ -31,7 +31,6 @@
     <a href="#previews">Previews</a> ·
     <a href="#whats-new-onyx-chapters--multi-format-video">What's New</a> ·
     <a href="#key-features">Key Features</a> ·
-    <a href="#triplayer-bug-fixes-included">TriPlayer Fixes</a> ·
     <a href="#installation">Installation</a> ·
     <a href="#controls">Controls</a> ·
     <a href="#building-from-source">Build</a> ·
@@ -42,8 +41,8 @@
 ---
 
 > [!NOTE]
-> **Independent Clean-Room Notice** ([DISCLAIMER.md](DISCLAIMER.md) · [triplayer/LICENSE](triplayer/LICENSE))
-> - **Orpheus** is an independent open-source project built with `MinGW / Clang / SDL2 / devkitA64 / libnx`, `dr_libs`, `stb`, `Lua 5.4`, `SQLite`, and `libtesla`, integrating a bugfixed fork of MIT-licensed **TriPlayer** (`sys-triplayer` + `ovl-TriPlayer.ovl`) for Nintendo Switch background playback.
+> **Independent Clean-Room Notice** ([DISCLAIMER.md](DISCLAIMER.md))
+> - **Orpheus** is an independent open-source project built from scratch with `MinGW / Clang / SDL2 / devkitA64 / libnx`, `switch-ffmpeg`, `dr_libs`, `stb`, and `Lua 5.4`.
 > - Contains **no proprietary vendor SDKs, firmware modifications, keys, or copyrighted media files**.
 
 ---
@@ -100,24 +99,13 @@
 
 - **Lossless Audio &amp; Multi-Format Video**:
   - **Desktop**: FLAC (up to 24-bit), WAV, AIFF, MP3, OGG, M4A/ALAC, AAC, OPUS, WMA, APE, WV + 19 video formats.
-  - **Switch (`Orpheus.nro` + `switch-ffmpeg`)**: FLAC (up to 24-bit), WAV, AIFF / AIFC, MP3, OGG, M4A/ALAC, AAC, OPUS, WMA, APE, WV + **19 video formats** (`1280×720` Cinema Fullscreen); background `sys-triplayer` supports FLAC, WAV, AIFF, MP3, and OGG.
+  - **Switch (`Orpheus.nro` + `switch-ffmpeg`)**: FLAC (up to 24-bit), WAV, AIFF / AIFC, MP3, OGG, M4A/ALAC, AAC, OPUS, WMA, APE, WV + **19 video formats** (`1280×720` Cinema Fullscreen).
 - **Bilingual Synced Lyrics &amp; Video Subtitles**:
   - Local `.lrc` / `.txt` / `.srt` / `.vtt`, embedded tags (`ID3v2`, FLAC/OGG, WAV, M4A, APEv2), offline cache, and native background HTTPS matching via `lrclib.net` with smooth spring scrolling.
 - **Desktop Cloud Hub (Lua 5.4 Plugins)**:
   - Extensible Lua plugin sources accessible from the Library tab's Cloud toggle — supports browsing playlists, online search, QR/Cookie sign-in, quality tiers, and saving tracks locally.
-- **Direct `libnx` `audout` + Fixed `sys-triplayer` Background Audio (Switch)**:
-  - High-priority (`0x2B`) `libnx` `audout` foreground thread (`4 × 4096` page-aligned buffers) with seamless `"tri"` IPC handoff to **`sys-triplayer`** (`TID 4200000000000FFF`) and in-game **`ovl-TriPlayer.ovl`** control.
-
----
-
-## TriPlayer Bug Fixes Included
-
-`v1.3.0` integrates **TriPlayer** (`sys-triplayer` + `ovl-TriPlayer.ovl`) directly with its major upstream issues fixed:
-
-- **Fixed Game Audio Crashes &amp; High RAM Usage (`#70`, `#31`, `#39`, `#80`)**: Replaced TriPlayer's permanently-held `audren` driver with on-demand `libnx` `audout` (`4 × 4096` buffers, closed immediately on pause/stop/sleep) and reduced static heap from `2 MiB` to `512 KiB` (`0x80000`).
-- **Fixed Modern HOS / `npdmtool` Build &amp; Boot Issues (`#81`, `#69`)**: Updated `sys-triplayer.json` to `program_id`, 39-bit `address_space_type: 3`, and `force_debug: false`; replaced `minIni` and `mpg123`/`freetype`/`libpng` external portlib requirements with clean-room self-contained decoders + `stb_image`.
-- **Fixed `R` Button Breaking in Games (`#77`)**: Removed sysmodule `padConfigureInput` hijack from `NX::Hid` and disabled intrusive combo polling by default.
-- **Fixed Overlay Crashes, Empty Queue &amp; Seeking (`#71`, `#79`, `#48`, `#50`)**: Rebuilt `ovl-TriPlayer.ovl` with modern `masagrator/libtesla`, removed the hard failure when `/switch/TriPlayer/data.sqlite3` is absent, added automatic `sdmc:/music` scanning when opened empty, fixed `0/0` progress-bar NaN, added `L`/`R` ±10s seek + `ZL`/`ZR` volume, and fixed IPC shutdown hang on `Quit`.
+- **Direct `libnx` `audout` Foreground Audio (Switch)**:
+  - High-priority (`0x2B`) `libnx` `audout` foreground thread (`4 × 4096` page-aligned buffers) with clean startup/exit and zero background sysmodule dependency.
 
 ---
 
@@ -132,8 +120,7 @@ From [**GitHub Releases (v1.3.0)**](https://github.com/Leon-Ning-san/OrpheusPlay
 | File | Platform | Purpose |
 | :--- | :--- | :--- |
 | **`Orpheus-v1.3.0-Windows-x64.exe`** | Windows 10 / 11 (x64) | Standalone zero-dependency Onyx Chapters desktop player (multi-format video + lossless audio + Lua plugins) |
-| **`Orpheus-v1.3.0-Switch.nro`** | Nintendo Switch | Foreground Onyx Chapters media player (`1280×720` fullscreen multi-format video + `.srt`/`.vtt` subtitles + lossless audio + TriPlayer IPC) |
-| **`TriPlayer-Fixed-v1.3.0-Switch.zip`** | Nintendo Switch | Fixed `sys-triplayer` (`4200000000000FFF/exefs.nsp`) + `ovl-TriPlayer.ovl` for HOME &amp; in-game background audio |
+| **`Orpheus-v1.3.0-Switch.nro`** | Nintendo Switch | Standalone foreground Onyx Chapters media player (`1280×720` fullscreen multi-format video + `.srt`/`.vtt` subtitles + lossless audio) |
 
 ### 2. Deploy on Nintendo Switch
 
@@ -141,17 +128,7 @@ From [**GitHub Releases (v1.3.0)**](https://github.com/Leon-Ning-san/OrpheusPlay
    ```text
    sdmc:/switch/Orpheus/Orpheus.nro
    ```
-2. *(For background playback)* Extract **`TriPlayer-Fixed-v1.3.0-Switch.zip`** to the **root of your SD card**:
-   ```text
-   sdmc:/
-   ├── atmosphere/contents/4200000000000FFF/
-   │   ├── exefs.nsp
-   │   ├── toolbox.json
-   │   └── flags/boot2.flag
-   └── switch/.overlays/
-       └── ovl-TriPlayer.ovl
-   ```
-3. **Perform a full Reboot** into Atmosphère, put audio files in `sdmc:/music/` and video files (plus matching `.srt`/`.vtt` subtitles) in `sdmc:/video/` (or `sdmc:/music/`), and launch **Orpheus** from Homebrew Menu.
+2. Put audio files in `sdmc:/music/` and video files (plus matching `.srt`/`.vtt` subtitles) in `sdmc:/video/` (or `sdmc:/music/`), then launch **Orpheus** from Homebrew Menu.
 
 ---
 
@@ -181,7 +158,7 @@ From [**GitHub Releases (v1.3.0)**](https://github.com/Leon-Ning-san/OrpheusPlay
 | **`Y`** | Toggle Portrait (`720×1280`) / Landscape (`1280×720`) | Toggle Portrait / Landscape | *(Locks `1280×720` horizontal; restores on exit)* |
 | **`ZL` / `ZR`** | Favorite / Toggle Onyx Dark &amp; Light | Favorite / Toggle Theme | — |
 | **`-`** | Search Library | Search Library | — |
-| **`+` / `HOME`** | Exit / Auto Handoff to `sys-triplayer` | Exit / Auto Handoff (audio) | Pause video cleanly / Exit |
+| **`+`** | Exit | Exit | Exit |
 
 ---
 
@@ -203,11 +180,6 @@ export PATH="$DEVKITPRO/tools/bin:$DEVKITPRO/devkitA64/bin:$DEVKITPRO/portlibs/s
 # 0. Install switch-ffmpeg for Switch multi-format 1280x720 video decoding
 dkp-pacman -S --needed switch-pkg-config switch-ffmpeg
 
-# 1. Orpheus player (.nro)
+# Build Orpheus player (.nro)
 make clean && make -j$(nproc)
-
-# 2. Fixed TriPlayer Sysmodule & Overlay (requires libtesla at triplayer/Overlay/libs/libTesla)
-make -C triplayer/Common/libs/SQLite -j$(nproc)
-make -C triplayer/Sysmodule clean && make -C triplayer/Sysmodule -j$(nproc)
-make -C triplayer/Overlay clean && make -C triplayer/Overlay -j$(nproc)
 ```

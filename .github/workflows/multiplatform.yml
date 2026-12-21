@@ -5,7 +5,6 @@ on:
     branches: [ main ]
     paths:
       - 'src/**'
-      - 'triplayer/**'
       - 'Makefile'
       - '.github/workflows/multiplatform.yml'
   workflow_dispatch:
@@ -20,53 +19,24 @@ jobs:
       image: devkitpro/devkita64:latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: WerWolv/libTesla
-          ref: f766e9b607a05e9756843cbd62b3bfb98be1646c
-          path: triplayer/Overlay/libs/libTesla
-      - name: Build Orpheus NRO + Fixed TriPlayer Sysmodule & Overlay
+      - name: Build Orpheus Switch NRO (with switch-ffmpeg)
         run: |
           source /etc/profile.d/devkit-env.sh || true
           export DEVKITPRO="${DEVKITPRO:-/opt/devkitpro}"
           export PATH="$DEVKITPRO/tools/bin:$DEVKITPRO/devkitA64/bin:$DEVKITPRO/portlibs/switch/bin:$PATH"
 
-          # 0. Install switch-ffmpeg & switch-pkg-config for Switch multi-format 1280x720 fullscreen video playback
+          # Install switch-ffmpeg & switch-pkg-config for Switch multi-format 1280x720 fullscreen video playback
           dkp-pacman -Sy --noconfirm switch-pkg-config switch-ffmpeg
           "$DEVKITPRO/portlibs/switch/bin/aarch64-none-elf-pkg-config" --static --libs libavformat libavcodec libswscale libswresample libavutil
 
-          # 1. Orpheus main .nro player
+          # Build Orpheus foreground .nro player
           make clean && make -j$(nproc)
           mv Orpheus.nro Orpheus-v1.3.0-Switch.nro
-
-          # 2. Fixed TriPlayer SQLite static lib + Sysmodule + Tesla Overlay
-          make -C triplayer/Common/libs/SQLite clean && make -C triplayer/Common/libs/SQLite -j$(nproc)
-          make -C triplayer/Sysmodule clean && make -C triplayer/Sysmodule -j$(nproc)
-          python3 -c "import struct; d=open('triplayer/Sysmodule/sys-triplayer.nso','rb').read(); t=struct.unpack_from('<I',d,0x18)[0]; r=struct.unpack_from('<I',d,0x28)[0]; dm,ds,bs=struct.unpack_from('<III',d,0x34); tot=dm+ds+bs; print(f'sys-triplayer NSO: text={t//1024}KiB ro={r//1024}KiB data={ds//1024}KiB bss={bs//1024}KiB TOTAL={tot/1024:.1f}KiB ({tot/1048576:.2f}MiB)')"
-          make -C triplayer/Overlay clean && make -C triplayer/Overlay -j$(nproc)
-
-          # 3. Package Fixed TriPlayer bundle (sys-triplayer + ovl-TriPlayer.ovl, zero Homebrew-Full)
-          rm -rf dist-triplayer
-          mkdir -p dist-triplayer/atmosphere/contents/4200000000000FFF/flags
-          mkdir -p dist-triplayer/switch/.overlays
-          mkdir -p dist-triplayer/switch/TriPlayer
-          cp triplayer/Sysmodule/sys-triplayer.nsp dist-triplayer/atmosphere/contents/4200000000000FFF/exefs.nsp
-          cp triplayer/Sysmodule/toolbox.json dist-triplayer/atmosphere/contents/4200000000000FFF/toolbox.json
-          touch dist-triplayer/atmosphere/contents/4200000000000FFF/flags/boot2.flag
-          cp triplayer/Overlay/ovl-TriPlayer.ovl dist-triplayer/switch/.overlays/ovl-TriPlayer.ovl
-          cp triplayer/LICENSE dist-triplayer/switch/TriPlayer/LICENSE-TriPlayer.txt
-          if command -v zip >/dev/null 2>&1; then
-            (cd dist-triplayer && zip -r ../TriPlayer-Fixed-v1.3.0-Switch.zip .)
-          else
-            python3 -c "import os, zipfile; z=zipfile.ZipFile('TriPlayer-Fixed-v1.3.0-Switch.zip','w',zipfile.ZIP_DEFLATED); [z.write(os.path.join(r,f), os.path.relpath(os.path.join(r,f),'dist-triplayer')) for r,_,fs in os.walk('dist-triplayer') for f in fs]; z.close()"
-          fi
-          ls -lh Orpheus-v1.3.0-Switch.nro triplayer/Sysmodule/sys-triplayer.nsp triplayer/Overlay/ovl-TriPlayer.ovl TriPlayer-Fixed-v1.3.0-Switch.zip
+          ls -lh Orpheus-v1.3.0-Switch.nro
       - uses: actions/upload-artifact@v4
         with:
           name: switch-release
-          path: |
-            Orpheus-v1.3.0-Switch.nro
-            TriPlayer-Fixed-v1.3.0-Switch.zip
+          path: Orpheus-v1.3.0-Switch.nro
 
   publish-to-release:
     needs: [ build-switch ]
@@ -75,24 +45,24 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-      - name: Publish Orpheus + Fixed TriPlayer to Release v1.3.0
+      - name: Publish Orpheus Switch NRO to Release v1.3.0
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           NOTES=$(cat <<'EOF'
-          **Orpheus v1.3.0** — Clean-room open-source multi-format media & lossless audio player redesigned in **Onyx Chapters** for **Windows x64** (`Orpheus-v1.3.0-Windows-x64.exe`) and **Nintendo Switch** (`Orpheus-v1.3.0-Switch.nro` + bugfixed `TriPlayer-Fixed-v1.3.0-Switch.zip`).
+          **Orpheus v1.3.0** — Clean-room open-source multi-format media & lossless audio player redesigned in **Onyx Chapters** for **Windows x64** (`Orpheus-v1.3.0-Windows-x64.exe`) and **Nintendo Switch** (`Orpheus-v1.3.0-Switch.nro`).
 
           ### What's New in v1.3.0
           - **Onyx Chapters Design System (`DESIGN.md` · `src/onyx_tokens.h`)**:
             - Unified true-black `#000000` canvas, `#17171A` raised sheets, `#2E2E31` discs & rounded-square keys, `#3D3C41` tracks, pure white `#FFFFFF` as the sole chrome accent, segmented **Notched Rail**, tactile **Dotted Slider**, 16:9 posters & **Hue Card**;
-            - Dedicated Nintendo Switch `1280×720` landscape dual-column redesign (Short Hue Card + `UP NEXT · QUEUE` peek + Click Wheel) alongside `720×1280` portrait iPod mode.
+            - Dedicated Nintendo Switch `1280×720` landscape dual-column redesign (Short Hue Card + `UP NEXT · QUEUE` peek + Click Wheel) alongside `720×1280` portrait iPod mode and Onyx Dark / Onyx Light themes.
           - **Multi-Format Video Playback & True Fullscreen (Desktop + Nintendo Switch)**:
             - **Desktop (`Windows x64`)**: Hardware Media Foundation + FFmpeg fallback for 19 video formats (`.mp4/.mkv/.mov/.avi/.webm/.flv/.wmv/.ts`…), true OS borderless monitor fullscreen (double-click video, `F`, or `⤢` expand key; auto-hiding HUD), `.srt`/`.vtt` subtitles, `0.5×–2.0×` speed, and drag-and-drop / multi-file import;
             - **Nintendo Switch (`Orpheus.nro` with `switch-ffmpeg`)**: Static `libavformat/libavcodec/libswscale/libswresample` decoding for `.mp4/.mkv/.mov/.avi/.webm/.flv/.ts/.wmv` + `.m4a/.aac/.opus/.wma/.ape/.wv` directly from `sdmc:/video/` or `sdmc:/music/`, with automatic **`1280×720` edge-to-edge Cinema Fullscreen**, `.srt`/`.vtt` subtitles, auto-hiding Onyx HUD, and full Joy-Con / touch controls.
-          - **Direct TriPlayer Background Integration (`Orpheus.nro` ↔ `sys-triplayer`)**:
-            - Connected `Orpheus.nro` directly to TriPlayer's `"tri"` IPC service (`TID 4200000000000FFF`) with bugfixed `sys-triplayer` (`libnx` `audout`, 512 KiB heap, modern HOS boot, `#70/#77/#81` fixed) and `ovl-TriPlayer.ovl` (`#71/#79/#48` fixed).
+          - **Pure Foreground Audio Engine**:
+            - Dedicated high-priority (`0x2B`) `libnx` `audout` thread (`4 × 4096` page-aligned buffers) with zero background sysmodule requirements.
 
-          > **Independent Clean-Room Notice**: Built with open-source `devkitA64`, `libnx`, `switch-ffmpeg`, `dr_libs`, `stb`, `Lua 5.4`, `SQLite`, and `libtesla`. Contains no proprietary vendor SDKs, keys, or copyrighted media (see `DISCLAIMER.md` and `triplayer/LICENSE`).
+          > **Independent Clean-Room Notice**: Built with open-source `devkitA64`, `libnx`, `switch-ffmpeg`, `dr_libs`, `stb`, and `Lua 5.4`. Contains no proprietary vendor SDKs, keys, or copyrighted media (see `DISCLAIMER.md`).
           EOF
           )
           NOTES="$(printf '%s' "$NOTES" | sed 's/^          //')"
@@ -101,9 +71,9 @@ jobs:
           else
             gh release edit v1.3.0 --repo "${{ github.repository }}" --title "Orpheus v1.3.0 (Onyx Chapters · Desktop & Switch Video)" --notes "$NOTES"
             gh release delete-asset v1.3.0 Orpheus-v1.3.0-Homebrew-Full.zip --repo "${{ github.repository }}" --yes 2>/dev/null || true
+            gh release delete-asset v1.3.0 TriPlayer-Fixed-v1.3.0-Switch.zip --repo "${{ github.repository }}" --yes 2>/dev/null || true
           fi
           gh release upload v1.3.0 \
             artifacts/switch-release/Orpheus-v1.3.0-Switch.nro \
-            artifacts/switch-release/TriPlayer-Fixed-v1.3.0-Switch.zip \
             --repo "${{ github.repository }}" \
             --clobber
