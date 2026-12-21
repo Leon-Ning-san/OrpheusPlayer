@@ -168,12 +168,12 @@ int be_init(void) {
     }
 
     g_sdl.win.reset(SDL_CreateWindow(
-        "Sir\xC3\xA8ne \xC2\xB7 \xE6\x9C\xAC\xE5\x9C\xB0\xE9\x9F\xB3\xE4\xB9\x90\xE6\x92\xAD\xE6\x94\xBE\xE5\x99\xA8",
+        "Orpheus \xC2\xB7 \xE9\x9F\xB3\xE8\xA7\x86\xE9\xA2\x91\xE6\x92\xAD\xE6\x94\xBE\xE5\x99\xA8",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         init_w, init_h,
         SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI));
     if (!g_sdl.win) return -1;
-    SDL_SetWindowMinimumSize(g_sdl.win.get(), 840, 520);
+    SDL_SetWindowMinimumSize(g_sdl.win.get(), 390, 560);
 
     if (static_cast<size_t>(poster_end - poster_start) >= 320 * 320 * 4) {
         SDL_Surface* ico = SDL_CreateRGBSurfaceWithFormatFrom(
@@ -374,6 +374,7 @@ void be_input_update(void) {
                 if (k == SDLK_d) { g_sdl.hotkey = 'c'; break; }
                 if (k == SDLK_v) { g_sdl.hotkey = 'v'; break; }
                 if (k == SDLK_b) { g_sdl.hotkey = 'b'; break; }
+                if (k == SDLK_i) { g_sdl.hotkey = 'i'; break; }
             }
             if (k == SDLK_PAGEUP)   { g_sdl.wheel_frame += 3; break; }
             if (k == SDLK_PAGEDOWN) { g_sdl.wheel_frame -= 3; break; }
@@ -473,6 +474,33 @@ int be_pick_folder(char* out, size_t cap) {
     return out[0] ? 1 : 0;
 }
 
+int be_pick_media(char paths[][600], int max_paths) {
+    if (!paths || max_paths <= 0) return 0;
+#ifdef __APPLE__
+    const char* cmd = "osascript -e 'POSIX path of (choose file with prompt \"Import Video / Audio\")' 2>/dev/null";
+#else
+    const char* cmd =
+        "(zenity --file-selection --multiple --separator=\"\n\" --title=\"Import Video / Audio\" "
+        "--file-filter=\"Media | *.mp4 *.mkv *.mov *.avi *.webm *.flv *.m4v *.wmv *.ts *.mpg *.ogv *.3gp *.mp3 *.flac *.wav *.ogg *.m4a *.aac *.opus\" 2>/dev/null "
+        "|| kdialog --getopenfilename \"$HOME\" \"*.mp4 *.mkv *.mov *.avi *.webm *.flv *.mp3 *.flac *.wav|Media\" 2>/dev/null)";
+#endif
+    FILE* pp = popen(cmd, "r");
+    if (!pp) return 0;
+    int cnt = 0;
+    char line[600];
+    while (cnt < max_paths && fgets(line, sizeof(line), pp)) {
+        size_t len = std::strlen(line);
+        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = 0;
+        if (len > 0) {
+            snprintf(paths[cnt], 600, "%s", line);
+            ++cnt;
+        }
+    }
+    pclose(pp);
+    be_touch_reset();
+    return cnt;
+}
+
 int be_pick_image(char* out, size_t cap) {
     if (!out || cap == 0) return 0;
     out[0] = 0;
@@ -492,6 +520,33 @@ int be_pick_image(char* out, size_t cap) {
     pclose(pp);
     be_touch_reset();
     return out[0] ? 1 : 0;
+}
+
+int be_pick_media(char paths[][600], int max_paths) {
+    if (!paths || max_paths <= 0) return 0;
+#ifdef __APPLE__
+    const char* cmd = "osascript -e 'POSIX path of (choose file with prompt \"Import Video / Audio\")' 2>/dev/null";
+#else
+    const char* cmd =
+        "(zenity --file-selection --multiple --separator=\"\n\" --title=\"Import Video / Audio\" "
+        "--file-filter=\"Media | *.mp4 *.mkv *.mov *.avi *.webm *.flv *.m4v *.wmv *.ts *.mpg *.ogv *.3gp *.mp3 *.flac *.wav *.ogg *.m4a *.aac *.opus\" 2>/dev/null "
+        "|| kdialog --getopenfilename \"$HOME\" \"*.mp4 *.mkv *.mov *.avi *.webm *.flv *.mp3 *.flac *.wav|Media\" 2>/dev/null)";
+#endif
+    FILE* pp = popen(cmd, "r");
+    if (!pp) return 0;
+    int cnt = 0;
+    char line[600];
+    while (cnt < max_paths && fgets(line, sizeof(line), pp)) {
+        size_t len = std::strlen(line);
+        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = 0;
+        if (len > 0) {
+            snprintf(paths[cnt], 600, "%s", line);
+            ++cnt;
+        }
+    }
+    pclose(pp);
+    be_touch_reset();
+    return cnt;
 }
 
 void be_text_input(int enable) {

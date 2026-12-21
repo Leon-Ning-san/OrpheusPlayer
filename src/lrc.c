@@ -525,6 +525,101 @@ static void join_lrc_path(char* dst, size_t cap, const char* dir, const char* na
     else snprintf(dst, cap, "%.*s/%s", (int)dlen, dir, name);
 }
 
+static int parse_srt_time(const char* s, double* out_t) {
+    if (!s) return 0;
+    int a = 0, b = 0, c = 0, ms = 0;
+    char sep = 0;
+    if (sscanf(s, "%d:%d:%d%c%d", &a, &b, &c, &sep, &ms) == 5 && (sep == ',' || sep == '.')) {
+        *out_t = (double)a * 3600.0 + (double)b * 60.0 + (double)c + (double)ms / 1000.0;
+        return 1;
+    }
+    if (sscanf(s, "%d:%d%c%d", &b, &c, &sep, &ms) == 4 && (sep == ',' || sep == '.')) {
+        *out_t = (double)b * 60.0 + (double)c + (double)ms / 1000.0;
+        return 1;
+    }
+    return 0;
+}
+
+static Lyrics* parse_srt_utf8(const char* text, const char* source_label) {
+    if (!text || !*text || !strstr(text, "-->")) return NULL;
+    Lyrics* l = (Lyrics*)calloc(1, sizeof(Lyrics));
+    if (!l) return NULL;
+    l->lines = (LrcLine*)calloc(MAX_LINES, sizeof(LrcLine));
+    if (!l->lines) { free(l); return NULL; }
+    snprintf(l->source, sizeof(l->source), "%s", source_label ? source_label : "字幕");
+
+    char* dup = strdup(text);
+    if (!dup) { lyrics_free(l); return NULL; }
+    char* savep = NULL;
+    double cur_t = -1.0;
+    char l1[256] = {0}, l2[256] = {0};
+
+    for (char* line = strtok_r(dup, "\r\n", &savep); line; line = strtok_r(NULL, "\r\n", &savep)) {
+        while (*line == ' ' || *line == '\t') line++;
+        size_t len = strlen(line);
+        while (len > 0 && (line[len - 1] == ' ' || line[len - 1] == '\t')) line[--len] = 0;
+        if (len == 0) {
+            if (cur_t >= 0.0 && l1[0] && l->n < MAX_LINES) {
+                LrcLine* ln = &l->lines[l->n++];
+                ln->t = cur_t;
+                utf8_copy_safe(ln->orig, sizeof(ln->orig), l1, 0);
+                if (l2[0]) {
+                    utf8_copy_safe(ln->sub, sizeof(ln->sub), l2, 0);
+                    snprintf(ln->text, sizeof(ln->text), "%.120s · %.120s", l1, l2);
+                } else {
+                    utf8_copy_safe(ln->text, sizeof(ln->text), l1, 0);
+                }
+            }
+            cur_t = -1.0; l1[0] = 0; l2[0] = 0;
+            continue;
+        }
+        if (strstr(line, "-->")) {
+            if (cur_t >= 0.0 && l1[0] && l->n < MAX_LINES) {
+                LrcLine* ln = &l->lines[l->n++];
+                ln->t = cur_t;
+                utf8_copy_safe(ln->orig, sizeof(ln->orig), l1, 0);
+                if (l2[0]) {
+                    utf8_copy_safe(ln->sub, sizeof(ln->sub), l2, 0);
+                    snprintf(ln->text, sizeof(ln->text), "%.120s · %.120s", l1, l2);
+                } else {
+                    utf8_copy_safe(ln->text, sizeof(ln->text), l1, 0);
+                }
+            }
+            l1[0] = 0; l2[0] = 0;
+            double t = 0.0;
+            cur_t = parse_srt_time(line, &t) ? t : -1.0;
+            continue;
+        }
+        if (cur_t < 0.0) continue; /* skip index numbers & WEBVTT header */
+        char cleaned[256];
+        strip_inline_tags(line, cleaned, sizeof(cleaned));
+        if (!cleaned[0]) continue;
+        if (!l1[0]) utf8_copy_safe(l1, sizeof(l1), cleaned, 0);
+        else if (!l2[0]) utf8_copy_safe(l2, sizeof(l2), cleaned, 0);
+    }
+    if (cur_t >= 0.0 && l1[0] && l->n < MAX_LINES) {
+        LrcLine* ln = &l->lines[l->n++];
+        ln->t = cur_t;
+        utf8_copy_safe(ln->orig, sizeof(ln->orig), l1, 0);
+        if (l2[0]) {
+            utf8_copy_safe(ln->sub, sizeof(ln->sub), l2, 0);
+            snprintf(ln->text, sizeof(ln->text), "%.120s · %.120s", l1, l2);
+        } else {
+            utf8_copy_safe(ln->text, sizeof(ln->text), l1, 0);
+        }
+    }
+    free(dup);
+    if (l->n > 0) {
+        qsort(l->lines, (size_t)l->n, sizeof(LrcLine), cmp_lines);
+        char dmsg[128];
+        snprintf(dmsg, sizeof(dmsg), "成功：%s (%d行字幕)", l->source, l->n);
+        set_diag(dmsg);
+        return l;
+    }
+    lyrics_free(l);
+    return NULL;
+}
+
 static Lyrics* load_lrc_file_path(const char* path, const char* source_label) {
     FILE* f = plat_fopen(path, "rb");
     if (!f) return NULL;
@@ -541,7 +636,11 @@ static Lyrics* load_lrc_file_path(const char* path, const char* source_label) {
     free(raw);
     if (!text) return NULL;
 
-    Lyrics* l = parse_lyrics_utf8(text, source_label);
+    Lyrics* l = NULL;
+    if (ci_ends_with(path, ".srt") || ci_ends_with(path, ".vtt")) {
+        l = parse_srt_utf8(text, ci_ends_with(path, ".vtt") ? "外置 .vtt 字幕" : "外置 .srt 字幕");
+    }
+    if (!l) l = parse_lyrics_utf8(text, source_label);
     free(text);
     return l;
 }
@@ -564,18 +663,24 @@ static Lyrics* find_lrc_in_dir_ci(const char* dir, const char* stem, const char*
     else snprintf(open_dir, sizeof(open_dir), "%s", dir);
 
     char want[340];
+    static const char* kExts[3] = { ".lrc", ".srt", ".vtt" };
+    for (int ei = 0; ei < 3; ++ei) {
+        snprintf(want, sizeof(want), "%.300s%s", stem, kExts[ei]);
+        char direct[680];
+        join_lrc_path(direct, sizeof(direct), open_dir, want);
+        Lyrics* l = load_lrc_file_path(direct, source_label);
+        if (l) return l;
+    }
+
     snprintf(want, sizeof(want), "%.300s.lrc", stem);
-
-    char direct[680];
-    join_lrc_path(direct, sizeof(direct), open_dir, want);
-    Lyrics* l = load_lrc_file_path(direct, source_label);
-    if (l) return l;
-
     PlatDir* d = plat_opendir(open_dir);
     if (!d) return NULL;
     PlatDirent e;
     while (plat_readdir(d, &e)) {
-        if (!strcasecmp(e.d_name, want)) {
+        char w_srt[340], w_vtt[340];
+        snprintf(w_srt, sizeof(w_srt), "%.300s.srt", stem);
+        snprintf(w_vtt, sizeof(w_vtt), "%.300s.vtt", stem);
+        if (!strcasecmp(e.d_name, want) || !strcasecmp(e.d_name, w_srt) || !strcasecmp(e.d_name, w_vtt)) {
             char full[680];
             join_lrc_path(full, sizeof(full), open_dir, e.d_name);
             plat_closedir(d);

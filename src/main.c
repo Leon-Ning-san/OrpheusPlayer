@@ -16,6 +16,8 @@
 #include "lrc.h"
 #include "util.h"
 #include "decode.h"
+#include "onyx_tokens.h"
+#include "onyx_ui.h"
 #ifdef __SWITCH__
 #include "tri_ipc.h"
 #endif
@@ -127,74 +129,44 @@ static int rows_visible(void) {
     return r < 1 ? 1 : r;
 }
 
-// ---------- 现代 Apple × Google Material You 融合主题 ----------
-#define THEME_FROST    0
-#define THEME_TITANIUM 1
-#define THEME_SAGE     2
-#define THEME_COUNT    3
+// ---------- 统一 Onyx Chapters 主题（严格来自 src/onyx_tokens.h） ----------
+#define THEME_ONYX_DARK  0
+#define THEME_ONYX_LIGHT 1
+#define THEME_COUNT      2
 
 static uint32_t C_BODY, C_SURFACE, C_SURF_SUB, C_CARD, C_CARD_SEL;
 static uint32_t C_TONAL_BG, C_TONAL_TXT, C_ACCENT, C_ON_ACCENT;
 static uint32_t C_WHEEL, C_WHEEL_RING, C_WHEEL_CENTER, C_WHEEL_TXT;
 static uint32_t C_CHIP, C_TXT, C_TXT2, C_TXT3, C_TRACK_BG, C_HEART;
-static int g_is_light = 1;
+static int g_is_light = 0;
 
-typedef struct {
-    uint32_t body, surface, surf_sub, card, card_sel;
-    uint32_t tonal_bg, tonal_txt, accent, on_accent;
-    uint32_t wheel, wheel_ring, wheel_center, wheel_txt;
-    uint32_t chip, txt, txt2, txt3, track_bg;
-    int is_light;
-} Theme;
-
-static const Theme themes[THEME_COUNT] = {
-    // 0: 冰霜银白（Apple Frost Silver × Material You Indigo Blue）
-    { COL(0xE7,0xEC,0xF4,0xFF), COL(0xFB,0xFC,0xFF,0xFF), COL(0xF1,0xF4,0xFA,0xFF),
-      COL(0xF4,0xF6,0xFB,0xFF), COL(0xE8,0xEE,0xF9,0xFF),
-      COL(0xDC,0xE7,0xFF,0xFF), COL(0x1C,0x4E,0xC9,0xFF),
-      COL(0x2E,0x67,0xF6,0xFF), COL(0xFF,0xFF,0xFF,0xFF),
-      COL(0xF9,0xFA,0xFD,0xFF), COL(0xD3,0xDB,0xE8,0xFF), COL(0xE8,0xEE,0xF7,0xFF),
-      COL(0x36,0x41,0x54,0xFF),
-      COL(0xDC,0xE3,0xEF,0xFF), COL(0x12,0x17,0x22,0xFF), COL(0x49,0x54,0x68,0xFF),
-      COL(0x7A,0x86,0x9B,0xFF), COL(0xD9,0xE0,0xED,0xFF), 1 },
-    // 1: 钛金暗夜（Apple Titanium Dark × Material You Periwinkle）
-    { COL(0x0E,0x11,0x17,0xFF), COL(0x16,0x1A,0x24,0xFF), COL(0x1D,0x23,0x30,0xFF),
-      COL(0x1B,0x20,0x2C,0xFF), COL(0x25,0x2C,0x3D,0xFF),
-      COL(0x1E,0x30,0x52,0xFF), COL(0xA8,0xCB,0xFF,0xFF),
-      COL(0x64,0xA2,0xFF,0xFF), COL(0x08,0x1B,0x38,0xFF),
-      COL(0x1B,0x20,0x2C,0xFF), COL(0x2E,0x36,0x48,0xFF), COL(0x12,0x16,0x1F,0xFF),
-      COL(0xD6,0xDF,0xEF,0xFF),
-      COL(0x21,0x27,0x36,0xFF), COL(0xF3,0xF6,0xFC,0xFF), COL(0xB0,0xBC,0xD0,0xFF),
-      COL(0x76,0x83,0x9A,0xFF), COL(0x2A,0x32,0x44,0xFF), 0 },
-    // 2: 青瓷雾绿（Material You Dynamic Sage × Apple Mint）
-    { COL(0xE3,0xED,0xE9,0xFF), COL(0xF9,0xFC,0xFA,0xFF), COL(0xEE,0xF5,0xF2,0xFF),
-      COL(0xF1,0xF7,0xF4,0xFF), COL(0xE3,0xF0,0xEB,0xFF),
-      COL(0xCE,0xEC,0xE2,0xFF), COL(0x0F,0x5E,0x4C,0xFF),
-      COL(0x1A,0x85,0x6D,0xFF), COL(0xFF,0xFF,0xFF,0xFF),
-      COL(0xF7,0xFB,0xF9,0xFF), COL(0xC9,0xDB,0xD4,0xFF), COL(0xE2,0xEE,0xE9,0xFF),
-      COL(0x2B,0x45,0x3E,0xFF),
-      COL(0xD4,0xE4,0xDE,0xFF), COL(0x11,0x1D,0x1A,0xFF), COL(0x44,0x59,0x53,0xFF),
-      COL(0x71,0x88,0x81,0xFF), COL(0xCF,0xDF,0xD9,0xFF), 1 }
-};
-
-static const char* theme_names[THEME_COUNT] = { "冰霜白", "钛空黑", "青瓷绿" };
-static int cur_theme = THEME_FROST;
+static const char* theme_names[THEME_COUNT] = { "Onyx Dark", "Onyx Light" };
+static int cur_theme = THEME_ONYX_DARK;
 
 static void apply_theme(int idx) {
-    if (idx < 0) idx = 0;
-    if (idx >= THEME_COUNT) idx = THEME_COUNT - 1;
+    if (idx < 0 || idx >= THEME_COUNT) idx = THEME_ONYX_DARK;
     cur_theme = idx;
-    const Theme* t = &themes[idx];
-    C_BODY = t->body; C_SURFACE = t->surface; C_SURF_SUB = t->surf_sub;
-    C_CARD = t->card; C_CARD_SEL = t->card_sel;
-    C_TONAL_BG = t->tonal_bg; C_TONAL_TXT = t->tonal_txt;
-    C_ACCENT = t->accent; C_ON_ACCENT = t->on_accent;
-    C_WHEEL = t->wheel; C_WHEEL_RING = t->wheel_ring;
-    C_WHEEL_CENTER = t->wheel_center; C_WHEEL_TXT = t->wheel_txt;
-    C_CHIP = t->chip; C_TXT = t->txt; C_TXT2 = t->txt2; C_TXT3 = t->txt3;
-    C_TRACK_BG = t->track_bg;
-    C_HEART = COL(0xF2, 0x3D, 0x64, 0xFF);
-    g_is_light = t->is_light;
+    const OnyxPalette p = onyx_palette(idx == THEME_ONYX_LIGHT);
+    C_BODY         = p.page;
+    C_SURFACE      = p.sheet;
+    C_SURF_SUB     = p.key;
+    C_CARD         = p.page;
+    C_CARD_SEL     = p.sheet;
+    C_TONAL_BG     = p.lift;
+    C_TONAL_TXT    = p.ink;
+    C_ACCENT       = p.accent;
+    C_ON_ACCENT    = p.on_accent;
+    C_WHEEL        = p.key;
+    C_WHEEL_RING   = p.lift;
+    C_WHEEL_CENTER = p.accent;
+    C_WHEEL_TXT    = p.ink;
+    C_CHIP         = p.key;
+    C_TXT          = p.ink;
+    C_TXT2         = p.ink2;
+    C_TXT3         = p.ink3;
+    C_TRACK_BG     = p.lift;
+    C_HEART        = p.accent;
+    g_is_light     = (idx == THEME_ONYX_LIGHT) ? 1 : 0;
 }
 
 typedef struct {
@@ -423,7 +395,7 @@ static void save_settings(void) {
 
 static void load_settings(void) {
     ensure_dir_recursive(be_config_dir());
-    int t = THEME_FROST, pm = MODE_LOOP_ALL, bg_auto = 1;
+    int t = THEME_ONYX_DARK, pm = MODE_LOOP_ALL, bg_auto = 1;
     float vol = 0.85f;
     char p[640];
     cfg_join(p, sizeof(p), "settings.cfg");
@@ -803,19 +775,8 @@ static void icon_back_arrow(Canvas* c, int x, int y, int s, uint32_t col) {
 }
 
 static void make_default_art(uint32_t* dst, int n, const char* seed) {
-    uint32_t h = hash_str(seed);
-    uint8_t r, g, b;
-    hsv2rgb((float)((h % 360) / 360.0), 0.45f, 0.46f, &r, &g, &b);
-    for (int y = 0; y < n; y++) {
-        for (int x = 0; x < n; x++) {
-            float t = (x + y) / (float)(2 * n);
-            dst[(size_t)y * n + x] = COL((uint8_t)(r * (1 - t) + 28 * t),
-                                         (uint8_t)(g * (1 - t) + 32 * t),
-                                         (uint8_t)(b * (1 - t) + 44 * t), 255);
-        }
-    }
-    Canvas c = { .w = n, .h = n, .lw = n, .lh = n, .s = 1.0f, .px = dst, .clip_x0 = 0, .clip_y0 = 0, .clip_x1 = n, .clip_y1 = n };
-    draw_note(&c, n / 6, n / 6, n * 2 / 3, COL(255, 255, 255, 225));
+    int hue = onyx_hue_from_key(seed);
+    onyx_render_poster(dst, n, n, hue);
 }
 
 // Apple Music 风格柔和封面流体光晕（渲染到全屏播放 / 桌面英雄卡片内部）
@@ -1069,10 +1030,8 @@ static void ensure_track_meta(int idx, int full_scan) {
             resample_cover_square((const uint32_t*)t->meta.art, t->meta.art_w, t->meta.art_h, t->thumb_pod, POD_ART_SZ, 1);
         meta_release_art(&t->meta);
     } else {
-        if (t->thumb && poster_thm) memcpy(t->thumb, poster_thm, (size_t)THUMB_SZ * THUMB_SZ * 4);
-        else if (t->thumb) make_default_art(t->thumb, THUMB_SZ, t->path);
-        if (t->thumb_pod && poster_pod) memcpy(t->thumb_pod, poster_pod, (size_t)POD_ART_SZ * POD_ART_SZ * 4);
-        else if (t->thumb_pod) make_default_art(t->thumb_pod, POD_ART_SZ, t->path);
+        if (t->thumb) make_default_art(t->thumb, THUMB_SZ, t->path);
+        if (t->thumb_pod) make_default_art(t->thumb_pod, POD_ART_SZ, t->path);
     }
 }
 
@@ -1963,52 +1922,39 @@ static void handle_touch_player(TouchInfo* t) {
 
 // ---------- Apple × Material You 共享组件与 Click Wheel 绘制 ----------
 static Rect draw_m3_pill_fixed(int x, int y, int w, int h, float px, const char* txt, int active, int is_danger) {
-    uint32_t bgc = C_CHIP;
-    uint32_t fgc = C_TXT2;
-    if (is_danger) {
-        bgc = g_is_light ? COL(0xFD, 0xE2, 0xE8, 0xFF) : COL(0x3B, 0x1A, 0x24, 0xFF);
-        fgc = C_HEART;
-    } else if (active) {
-        bgc = C_TONAL_BG;
-        fgc = C_TONAL_TXT;
-    }
-    fill_round_rect_aa(screen, x, y, w, h, h / 2, bgc);
-    draw_text_centered(screen, font, px, x + 4, x + w - 4, y + (h - (int)px) / 2 - 1, fgc, txt);
+    (void)is_danger;
+    uint32_t bgc = active ? C_ACCENT : C_CHIP;
+    uint32_t fgc = active ? C_ON_ACCENT : C_TXT;
+    fill_round_rect_aa(screen, x, y, w, h, ONYX_R_KEY, bgc);
+    draw_text_centered_bold(screen, font, px, x + 4, x + w - 4, y + (h - (int)px) / 2 - 1, fgc, txt);
     Rect r = { x, y, w, h };
     return r;
 }
 
 static void draw_m3_tab(Rect* rc, int x, int y, int h, float px, const char* txt, int active, int primary) {
-    int tw = text_width(font, px, txt);
+    int tw = text_width_bold(font, px, txt);
     int w = tw + 22;
-    uint32_t bgc = primary ? C_ACCENT : (active ? C_TONAL_BG : C_SURF_SUB);
-    uint32_t fgc = primary ? C_ON_ACCENT : (active ? C_TONAL_TXT : C_TXT2);
+    uint32_t bgc = (primary || active) ? C_ACCENT : C_SURF_SUB;
+    uint32_t fgc = (primary || active) ? C_ON_ACCENT : C_TXT2;
     fill_round_rect_aa(screen, x, y, w, h, h / 2, bgc);
-    draw_text_centered(screen, font, px, x, x + w, y + (h - (int)px) / 2 - 1, fgc, txt);
+    draw_text_centered_bold(screen, font, px, x, x + w, y + (h - (int)px) / 2 - 1, fgc, txt);
     *rc = (Rect){ x, y, w, h };
 }
 
 static void draw_lcd_shell(const char* title, const char* right_sub, int use_ambient) {
+    (void)use_ambient;
     canvas_clear(screen, C_BODY);
 
-    // 现代 Apple 无黑框悬浮圆角视窗（柔和投影 + 1px 玻璃微描边）
-    fill_round_rect_shadow(screen, LCD_X, LCD_Y, LCD_W, LCD_H, 28, g_is_light ? 26 : 52);
-    if (use_ambient && lcd_ambient && lcd_ambient->w == LCD_W && lcd_ambient->h == LCD_H) {
-        blit_rgb_round(screen, LCD_X, LCD_Y, lcd_ambient->px, LCD_W, LCD_H, 28);
-    } else {
-        fill_round_rect_aa(screen, LCD_X, LCD_Y, LCD_W, LCD_H, 28, C_SURFACE);
-    }
-    stroke_round_rect_aa(screen, LCD_X, LCD_Y, LCD_W, LCD_H, 28, 1,
-                         g_is_light ? COL(255, 255, 255, 255) : C_WHEEL_RING, g_is_light ? 190 : 120);
+    /* Onyx Chapters true-black instrument panel: zero drop shadow, zero glass border */
+    fill_round_rect_aa(screen, LCD_X, LCD_Y, LCD_W, LCD_H, ONYX_R_CARD, C_BODY);
 
-    // 左上角严格 30x30 匹配步长绘制图标，绝不错位撕裂
     if (logo_img) {
         blit_rgba_round(screen, LCD_X + 18, LCD_Y + 13, logo_img, LOGO_SZ, LOGO_SZ, 8);
     }
-    draw_text(screen, font, 20, LCD_X + 56, LCD_Y + 17, C_TXT, title);
+    draw_text_bold(screen, font, 22, LCD_X + 56, LCD_Y + 15, C_TXT, title);
 
     if (right_sub && right_sub[0]) {
-        draw_text_right(screen, font, 13, LCD_X + LCD_W - 20, LCD_Y + 21, C_TXT3, right_sub);
+        draw_text_right_bold(screen, font, 13, LCD_X + LCD_W - 20, LCD_Y + 21, C_TXT3, right_sub);
     }
 }
 
@@ -2031,9 +1977,8 @@ static void draw_click_wheel(void) {
                         wc_zone != hl || wc_list != is_list || wc_paused != paused || wc_sel_play != sel_play)) {
         int lcx = wsz / 2, lcy = wsz / 2;
         canvas_clear(wheel_cache, C_BODY);
-        fill_circle_a(wheel_cache, lcx, lcy + 5, ro + 4, COL(0, 0, 0, 255), g_is_light ? 20 : 48);
+        /* Onyx Chapters charcoal #2E2E31 ring + white #FFFFFF Primary Disc center (zero shadow/border) */
         fill_ellipse_aa(wheel_cache, lcx, lcy, ro, ro, C_WHEEL);
-        stroke_circle_aa(wheel_cache, lcx, lcy, ro, 2, C_WHEEL_RING, 185);
 
         int r_mid = (ro + ri) / 2;
         if (hl > 0) {
@@ -2042,12 +1987,12 @@ static void draw_click_wheel(void) {
             else if (hl == 2) hx = lcx + r_mid;
             else if (hl == 3) hy = lcy + r_mid;
             else if (hl == 4) hx = lcx - r_mid;
-            fill_circle_a(wheel_cache, hx, hy, (ro - ri) / 2, C_ACCENT, 42);
+            fill_ellipse_aa(wheel_cache, hx, hy, (ro - ri) / 2 - 4, (ro - ri) / 2 - 4, C_WHEEL_RING);
         }
 
         float mpx = portrait() ? 17.0f : 14.0f;
-        draw_text_centered(wheel_cache, font, mpx, lcx - 60, lcx + 60, lcy - r_mid - (int)mpx / 2,
-                           C_WHEEL_TXT, "MENU");
+        draw_text_centered_bold(wheel_cache, font, mpx, lcx - 60, lcx + 60, lcy - r_mid - (int)mpx / 2,
+                                C_WHEEL_TXT, "MENU");
 
         int ic = portrait() ? 20 : 16;
         icon_prev(wheel_cache, lcx - r_mid - ic / 2, lcy - ic / 2, ic, C_WHEEL_TXT);
@@ -2056,15 +2001,14 @@ static void draw_click_wheel(void) {
         int pwc = portrait() ? 22 : 18;
         icon_play_pause(wheel_cache, lcx - pwc / 2, lcy + r_mid - pwc / 2 + 1, pwc, C_WHEEL_TXT);
 
-        uint32_t ccol = (hl == 0) ? C_TONAL_BG : C_WHEEL_CENTER;
+        uint32_t ccol = (hl == 0) ? C_WHEEL_RING : C_WHEEL_CENTER;
         fill_ellipse_aa(wheel_cache, lcx, lcy, ri, ri, ccol);
-        stroke_circle_aa(wheel_cache, lcx, lcy, ri, 1, C_WHEEL_RING, 190);
         const char* clbl = is_list
             ? (sel_play ? (paused ? "播放" : "暂停") : "播放")
             : (paused ? "播放" : "暂停");
-        draw_text_centered(wheel_cache, font, portrait() ? 16.0f : 14.0f, lcx - ri, lcx + ri,
-                           lcy - (portrait() ? 9 : 8),
-                           (hl == 0) ? C_TONAL_TXT : C_WHEEL_TXT, clbl);
+        draw_text_centered_bold(wheel_cache, font, portrait() ? 16.0f : 14.0f, lcx - ri, lcx + ri,
+                                lcy - (portrait() ? 9 : 8),
+                                (hl == 0) ? C_TXT : C_ON_ACCENT, clbl);
 
         wc_ori = ori; wc_theme = cur_theme; wc_ro = ro; wc_ri = ri;
         wc_zone = hl; wc_list = is_list; wc_paused = paused; wc_sel_play = sel_play;
@@ -2080,11 +2024,9 @@ static void draw_hardware_controls(void) {
     const char* sr_lbl = (view == VIEW_SEARCH && search_q[0]) ? "清除搜索" : "搜索";
 
     if (!portrait()) {
-        // 横屏右上：现代 Apple 迷你播放灵动卡片（86x86 严格匹配步长）
+        // 横屏右上：Onyx Chapters 抬升 Now 卡片（#17171A，无阴影无描边）
         int px = 866, py = 22, pw = 390, ph = 134;
-        fill_round_rect_shadow(screen, px, py, pw, ph, 24, g_is_light ? 20 : 44);
-        fill_round_rect_aa(screen, px, py, pw, ph, 24, C_SURFACE);
-        stroke_round_rect_aa(screen, px, py, pw, ph, 24, 1, C_WHEEL_RING, 110);
+        fill_round_rect_aa(screen, px, py, pw, ph, ONYX_R_TILE, C_SURFACE);
         rc_pod_card = (Rect){ px, py, pw, ph };
 
         if (playing_idx >= 0) {
@@ -2258,18 +2200,12 @@ static void draw_list(void) {
             int is_playing = (idx == playing_idx);
             int is_press = (touch_drag && touch_press_idx == i);
 
-            uint32_t row_bg = C_CARD;
-            if (is_playing) row_bg = C_TONAL_BG;
-            else if (is_sel || is_press) row_bg = C_CARD_SEL;
-
-            fill_round_rect_aa(screen, L_X0, cy0, cardw - 10, ch, 16, row_bg);
-            if (is_sel && !is_playing) {
-                stroke_round_rect_aa(screen, L_X0, cy0, cardw - 10, ch, 16, 1, C_ACCENT, 145);
+            /* Onyx Chapters: only current/selected row sits on #17171A sheet; ordinary rows bare on #000000 */
+            if (is_playing || is_sel || is_press) {
+                fill_round_rect_aa(screen, L_X0, cy0, cardw - 10, ch, ONYX_R_ROW, C_SURFACE);
             }
             if (is_playing) {
-                fill_round_rect_aa(screen, L_X0 + 7, cy0 + ch / 2 - 11, 4, 22, 2, C_ACCENT);
-            } else if (is_sel) {
-                fill_round_rect_aa(screen, L_X0 + 7, cy0 + ch / 2 - 8, 4, 16, 2, C_TXT3);
+                fill_round_rect_aa(screen, L_X0 + 7, cy0 + ch / 2 - 11, 3, 22, 1, C_ACCENT);
             }
 
             int tx = L_X0 + 16;
@@ -2323,11 +2259,10 @@ static void draw_list(void) {
         canvas_reset_clip(screen);
     }
 
-    // 底部 Apple × M3 悬浮迷你灵动岛播控条（桌面竖屏集成实时同步歌词栏 + Material You 波浪条）
+    // 底部 Onyx Chapters Now Bar（#17171A 抬升条 + 3pt 分段 Notched Rail）
     int desk_port = (portrait() && be_is_desktop());
     int dock_h = desk_port ? 106 : 54;
-    fill_round_rect_aa(screen, LCD_X + 4, list_bot - 2, LCD_W - 8, (LCD_Y + LCD_H) - (list_bot - 2) - 4, 24, C_SURFACE);
-    fill_round_rect_aa(screen, LCD_X + 12, list_bot + 4, LCD_W - 24, dock_h, 18, C_SURF_SUB);
+    fill_round_rect_aa(screen, LCD_X + 12, list_bot + 4, LCD_W - 24, dock_h, ONYX_R_NOW_BAR, C_SURFACE);
     rc_mini_bar = (Rect){ LCD_X + 12, list_bot + 4, LCD_W - 24, dock_h };
 
     if (playing_idx >= 0) {
@@ -2349,10 +2284,11 @@ static void draw_list(void) {
                                C_TONAL_TXT, "歌词全屏");
 
             if (dur > 0.0) {
-                draw_m3_wavy_progress(screen, LCD_X + 22, LCD_X + LCD_W - 22, list_bot + 59, p,
-                                      0.0f, 0.0f, 22.0f, 5, 4, 0, C_ACCENT, C_TRACK_BG);
+                onyx_draw_notched_rail(screen, LCD_X + 22, list_bot + 57, (LCD_W - 44),
+                                       ONYX_MINI_RAIL_H, ONYX_MINI_RAIL_GAP, 6, NULL, p, 0, C_ACCENT, C_TRACK_BG);
             } else {
-                fill_round_rect_aa(screen, LCD_X + 22, list_bot + 57, LCD_W - 44, 4, 2, C_TRACK_BG);
+                onyx_draw_notched_rail(screen, LCD_X + 22, list_bot + 57, (LCD_W - 44),
+                                       ONYX_MINI_RAIL_H, ONYX_MINI_RAIL_GAP, 6, NULL, 0.0f, 0, C_ACCENT, C_TRACK_BG);
             }
 
             fill_round_rect_aa(screen, LCD_X + 20, list_bot + 69, LCD_W - 40, 34, 11,
@@ -2372,8 +2308,8 @@ static void draw_list(void) {
             }
         } else {
             if (dur > 0.0) {
-                draw_m3_wavy_progress(screen, LCD_X + 70, LCD_X + LCD_W - 110, list_bot + 53, p,
-                                      0.0f, 0.0f, 20.0f, 4, 3, 0, C_ACCENT, C_TRACK_BG);
+                onyx_draw_notched_rail(screen, LCD_X + 70, list_bot + 51, (LCD_W - 180),
+                                       ONYX_MINI_RAIL_H, ONYX_MINI_RAIL_GAP, 6, NULL, p, 0, C_ACCENT, C_TRACK_BG);
             }
 
             draw_text_max(screen, font, 15, LCD_X + 72, list_bot + 11, C_TXT, p_title, LCD_W - 210);
@@ -2490,14 +2426,14 @@ static void draw_lyric_or_spectrum(int x0, int x1, int ly_top, int ly_bot, int s
 
 static void draw_lcd_progress(int py, double pos, double dur) {
     float frac = (dur > 0.0) ? clampf((float)(pos / dur), 0.0f, 1.0f) : 0.0f;
-    draw_m3_wavy_progress(screen, ui_px0, ui_px1, py + 4, frac,
-                          0.0f, 0.0f, 28.0f, 6, 5, 1, C_ACCENT, C_TRACK_BG);
+    onyx_draw_notched_rail(screen, ui_px0, py + 2, ui_px1 - ui_px0,
+                           ONYX_RAIL_H, ONYX_RAIL_GAP, 6, NULL, frac, 1, C_ACCENT, C_TRACK_BG);
 
     char t1[32], t2[32];
     fmt_time(pos, t1, sizeof(t1));
     fmt_time(dur, t2, sizeof(t2));
-    draw_text(screen, font, 13, ui_px0, py + 20, C_TXT2, t1);
-    draw_text_right(screen, font, 13, ui_px1, py + 20, C_TXT2, t2);
+    draw_text_bold(screen, font, 12.5f, ui_px0, py + 18, C_TXT3, t1);
+    draw_text_right_bold(screen, font, 12.5f, ui_px1, py + 18, C_TXT3, t2);
 }
 
 static void draw_player(void) {
@@ -2530,8 +2466,7 @@ static void draw_player(void) {
         int cx = LCD_X + 34, cy = LCD_Y + 80;
         ui_cover_x = cx; ui_cover_y = cy; ui_cover_sz = csz;
 
-        fill_round_rect_shadow(screen, cx, cy, csz, csz, 24, g_is_light ? 34 : 58);
-        if (cover_land) blit_rgb_round(screen, cx, cy, cover_land, COVER_LAND_SZ, COVER_LAND_SZ, 24);
+        if (cover_land) blit_rgb_round(screen, cx, cy, cover_land, COVER_LAND_SZ, COVER_LAND_SZ, ONYX_R_STAGE);
 
         // 封面下方 M3 喜欢与模式切换胶囊
         int pill_y = cy + csz + 24;
@@ -2575,8 +2510,7 @@ static void draw_player(void) {
         int cx = LCD_X + 26, cy = LCD_Y + 68;
         ui_cover_x = cx; ui_cover_y = cy; ui_cover_sz = csz;
 
-        fill_round_rect_shadow(screen, cx, cy, csz, csz, 22, g_is_light ? 34 : 58);
-        if (cover_port) blit_rgb_round(screen, cx, cy, cover_port, COVER_PORT_SZ, COVER_PORT_SZ, 22);
+        if (cover_port) blit_rgb_round(screen, cx, cy, cover_port, COVER_PORT_SZ, COVER_PORT_SZ, ONYX_R_TILE);
 
         int rx = cx + csz + 22, rx1 = LCD_X + LCD_W - 22, rw = rx1 - rx;
         float tpx = text_width(font, 24, p_title) > rw ? 20.0f : 24.0f;
@@ -3445,11 +3379,9 @@ static void draw_exit_confirm(void) {
     int cy = (SCR_H - ch) / 2;
     rc_exit_box = (Rect){ cx, cy, cw, ch };
     rc_exit_bg  = (Rect){ 0, 0, 0, 0 };
-    fill_round_rect_shadow(screen, cx, cy, cw, ch, 26, 58);
-    fill_round_rect_aa(screen, cx, cy, cw, ch, 26, C_SURFACE);
-    stroke_round_rect_aa(screen, cx, cy, cw, ch, 26, 1, C_WHEEL_RING, 160);
+    fill_round_rect_aa(screen, cx, cy, cw, ch, ONYX_R_CARD, C_SURFACE);
 
-    draw_text_centered(screen, font, 21, cx + 20, cx + cw - 20, cy + 30, C_TXT, "退出 Orpheus 播放器？");
+    draw_text_centered_bold(screen, font, 21, cx + 20, cx + cw - 20, cy + 30, C_TXT, "退出 Orpheus 播放器？");
     if (has_bg) {
         draw_text_centered(screen, font, 14, cx + 20, cx + cw - 20, cy + 66, C_TXT2,
                            "已检测到 sys-triplayer，可交给后台继续播放并可在游戏内用浮层控制");
@@ -3458,18 +3390,18 @@ static void draw_exit_confirm(void) {
         int by1 = cy + 104;
         int bw1 = cw - 48;
         fill_round_rect_aa(screen, cx + 24, by1, bw1, bh, 22, C_ACCENT);
-        draw_text_centered(screen, font, 15.5f, cx + 24, cx + 24 + bw1, by1 + 13, C_ON_ACCENT, "后台继续听 [A]");
+        draw_text_centered_bold(screen, font, 15.5f, cx + 24, cx + 24 + bw1, by1 + 13, C_ON_ACCENT, "后台继续听 [A]");
         rc_exit_bg = (Rect){ cx + 24, by1, bw1, bh };
 
         int bw = (cw - 68) / 2;
         int by2 = by1 + bh + 14;
         fill_round_rect_aa(screen, cx + 24, by2, bw, bh, 22, C_SURF_SUB);
-        draw_text_centered(screen, font, 15.0f, cx + 24, cx + 24 + bw, by2 + 13, C_TXT2, "取消 [B]");
+        draw_text_centered_bold(screen, font, 15.0f, cx + 24, cx + 24 + bw, by2 + 13, C_TXT2, "取消 [B]");
         rc_exit_cancel = (Rect){ cx + 24, by2, bw, bh };
 
         int ox = cx + 24 + bw + 20;
-        fill_round_rect_aa(screen, ox, by2, bw, bh, 22, C_HEART);
-        draw_text_centered(screen, font, 15.0f, ox, ox + bw, by2 + 13, COL(255, 255, 255, 255), "停止退出 [X]");
+        fill_round_rect_aa(screen, ox, by2, bw, bh, 22, C_SURF_SUB);
+        draw_text_centered_bold(screen, font, 15.0f, ox, ox + bw, by2 + 13, C_TXT, "停止退出 [X]");
         rc_exit_ok = (Rect){ ox, by2, bw, bh };
     } else {
         draw_text_centered(screen, font, 14, cx + 20, cx + cw - 20, cy + 68, C_TXT2,
@@ -3477,12 +3409,12 @@ static void draw_exit_confirm(void) {
 
         int bw = (cw - 68) / 2, bh = 44, by = cy + ch - 68;
         fill_round_rect_aa(screen, cx + 24, by, bw, bh, 22, C_SURF_SUB);
-        draw_text_centered(screen, font, 15.5f, cx + 24, cx + 24 + bw, by + 13, C_TXT2, "取消 [B]");
+        draw_text_centered_bold(screen, font, 15.5f, cx + 24, cx + 24 + bw, by + 13, C_TXT2, "取消 [B]");
         rc_exit_cancel = (Rect){ cx + 24, by, bw, bh };
 
         int ox = cx + 24 + bw + 20;
-        fill_round_rect_aa(screen, ox, by, bw, bh, 22, C_HEART);
-        draw_text_centered(screen, font, 15.5f, ox, ox + bw, by + 13, COL(255, 255, 255, 255), "确认退出 [A]");
+        fill_round_rect_aa(screen, ox, by, bw, bh, 22, C_ACCENT);
+        draw_text_centered_bold(screen, font, 15.5f, ox, ox + bw, by + 13, C_ON_ACCENT, "确认退出 [A]");
         rc_exit_ok = (Rect){ ox, by, bw, bh };
     }
 }

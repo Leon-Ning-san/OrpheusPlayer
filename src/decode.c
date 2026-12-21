@@ -184,7 +184,97 @@ static void aiff_close(Decoder* d) {
     }
 }
 
-// ---------------- 平台原生解码器（M4A / AAC / MP4 / ALAC / OPUS / WMA / CAF 等） ----------------
+// ---------------- FFmpeg 路径自动发现（桌面端通用多格式兜底） ----------------
+#if defined(_WIN32)
+static int win_file_exists_u8(const char* path) {
+    if (!path || !*path) return 0;
+    wchar_t wp[1024];
+    if (!plat_utf8_to_wide(path, wp, 1024)) return 0;
+    DWORD attr = GetFileAttributesW(wp);
+    return (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0;
+}
+
+int dec_find_ffmpeg(char* out, size_t cap) {
+    if (!out || cap < 8) return 0;
+    out[0] = 0;
+
+    /* 1. Explicit env var ORPHEUS_FFMPEG */
+    const char* env = getenv("ORPHEUS_FFMPEG");
+    if (env && *env && win_file_exists_u8(env)) {
+        snprintf(out, cap, "%s", env);
+        return 1;
+    }
+
+    /* 2. Next to Orpheus.exe */
+    wchar_t wexe[600];
+    DWORD n = GetModuleFileNameW(NULL, wexe, 600);
+    if (n > 0 && n < 580) {
+        wchar_t* slash = wcsrchr(wexe, L'\\');
+        if (!slash) slash = wcsrchr(wexe, L'/');
+        if (slash) {
+            wcscpy(slash + 1, L"ffmpeg.exe");
+            DWORD a = GetFileAttributesW(wexe);
+            if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)) {
+                plat_wide_to_utf8(wexe, out, (int)cap);
+                return out[0] ? 1 : 0;
+            }
+        }
+    }
+
+    /* 3. PATH search */
+    wchar_t found[1024];
+    if (SearchPathW(NULL, L"ffmpeg.exe", NULL, 1024, found, NULL) > 0) {
+        plat_wide_to_utf8(found, out, (int)cap);
+        return out[0] ? 1 : 0;
+    }
+
+    /* 4. Common local paths */
+    static const char* kCands[] = {
+        "C:/ffmpeg/bin/ffmpeg.exe",
+        "D:/ffmpeg/bin/ffmpeg.exe",
+        "C:/Program Files/ffmpeg/bin/ffmpeg.exe",
+        "C:/Users/78130/.gemini/antigravity/scratch/HomuraPromoVideo/node_modules/@remotion/compositor-win32-x64-msvc/ffmpeg.exe"
+    };
+    for (unsigned i = 0; i < sizeof(kCands) / sizeof(kCands[0]); ++i) {
+        if (win_file_exists_u8(kCands[i])) {
+            snprintf(out, cap, "%s", kCands[i]);
+            return 1;
+        }
+    }
+    return 0;
+}
+#elif !defined(__SWITCH__)
+#include <unistd.h>
+int dec_find_ffmpeg(char* out, size_t cap) {
+    if (!out || cap < 8) return 0;
+    out[0] = 0;
+    const char* env = getenv("ORPHEUS_FFMPEG");
+    if (env && *env && access(env, X_OK) == 0) {
+        snprintf(out, cap, "%s", env);
+        return 1;
+    }
+    static const char* kCands[] = {
+        "/opt/homebrew/bin/ffmpeg",
+        "/usr/local/bin/ffmpeg",
+        "/usr/bin/ffmpeg"
+    };
+    for (unsigned i = 0; i < sizeof(kCands) / sizeof(kCands[0]); ++i) {
+        if (access(kCands[i], X_OK) == 0) {
+            snprintf(out, cap, "%s", kCands[i]);
+            return 1;
+        }
+    }
+    snprintf(out, cap, "ffmpeg");
+    return 1;
+}
+#else
+int dec_find_ffmpeg(char* out, size_t cap) {
+    if (out && cap > 0) out[0] = 0;
+    return 0;
+}
+#endif
+
+// ---------------- 平台原生解码器（Media Foundation + WinFFDec / AudioToolbox / FFmpeg） ----------------
 #if defined(_WIN32)
 #ifndef COBJMACROS
 #define COBJMACROS
@@ -207,6 +297,14 @@ typedef struct {
     int buf_cap;
     int eof;
 } WinMFDec;
+
+typedef struct {
+    char ffmpeg[600];
+    char path[600];
+    HANDLE hRead;
+    HANDLE hProc;
+    int skip_wav;
+} WinFFDec;
 
 static const GUID g_GUID_NULL = {0,0,0,{0,0,0,0,0,0,0,0}};
 static const GUID g_MFMediaType_Audio = {0x73647561, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
@@ -236,84 +334,251 @@ static int mf_ensure_init(void) {
     return 1;
 }
 
-static int native_open(Decoder* d, const char* path) {
-    if (!mf_ensure_init()) return -1;
-    wchar_t wpath[1024];
-    if (!plat_utf8_to_wide(path, wpath, 1024)) return -1;
+static int win_ff_probe_dur(const char* ffmpeg, const char* path, double* out_dur, int* has_audio) {
+    if (out_dur) *out_dur = 0.0;
+    if (has_audio) *has_audio = 0;
+    char cmd[1536];
+    snprintf(cmd, sizeof(cmd), "\"%s\" -hide_banner -nostdin -i \"%s\"", ffmpeg, path);
+    wchar_t wcmd[1536];
+    if (!plat_utf8_to_wide(cmd, wcmd, 1536)) return -1;
 
-    IMFSourceReader* reader = NULL;
-    if (FAILED(pMFCreateSourceReaderFromURL(wpath, NULL, &reader)) || !reader) return -1;
+    SECURITY_ATTRIBUTES sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE hRd = NULL, hWr = NULL;
+    if (!CreatePipe(&hRd, &hWr, &sa, 0)) return -1;
+    SetHandleInformation(hRd, HANDLE_FLAG_INHERIT, 0);
 
-    IMFSourceReader_SetStreamSelection(reader, MF_SOURCE_READER_ALL_STREAMS, FALSE);
-    if (FAILED(IMFSourceReader_SetStreamSelection(reader, MF_SOURCE_READER_FIRST_AUDIO_STREAM, TRUE))) {
-        IMFSourceReader_Release(reader);
-        return -1;
-    }
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof(si));
+    memset(&pi, 0, sizeof(pi));
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    si.hStdOutput = hWr;
+    si.hStdError  = hWr;
 
-    IMFMediaType* pType = NULL;
-    if (FAILED(pMFCreateMediaType(&pType)) || !pType) {
-        IMFSourceReader_Release(reader);
-        return -1;
-    }
-    IMFMediaType_SetGUID(pType, &g_MF_MT_MAJOR_TYPE, &g_MFMediaType_Audio);
-    IMFMediaType_SetGUID(pType, &g_MF_MT_SUBTYPE, &g_MFAudioFormat_PCM);
-    IMFMediaType_SetUINT32(pType, &g_MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
-    HRESULT hr = IMFSourceReader_SetCurrentMediaType(reader, MF_SOURCE_READER_FIRST_AUDIO_STREAM, NULL, pType);
-    IMFMediaType_Release(pType);
-    if (FAILED(hr)) {
-        IMFSourceReader_Release(reader);
-        return -1;
-    }
+    BOOL ok = CreateProcessW(NULL, wcmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
+    CloseHandle(hWr);
+    if (!ok) { CloseHandle(hRd); return -1; }
 
-    IMFMediaType* curType = NULL;
-    if (FAILED(IMFSourceReader_GetCurrentMediaType(reader, MF_SOURCE_READER_FIRST_AUDIO_STREAM, &curType)) || !curType) {
-        IMFSourceReader_Release(reader);
-        return -1;
+    char buf[8192];
+    size_t got = 0;
+    DWORD nr = 0;
+    while (got + 1 < sizeof(buf) && ReadFile(hRd, buf + got, (DWORD)(sizeof(buf) - 1 - got), &nr, NULL) && nr > 0) {
+        got += (size_t)nr;
     }
-    UINT32 ch = 0, rate = 0, bits = 0;
-    IMFMediaType_GetUINT32(curType, &g_MF_MT_AUDIO_NUM_CHANNELS, &ch);
-    IMFMediaType_GetUINT32(curType, &g_MF_MT_AUDIO_SAMPLES_PER_SECOND, &rate);
-    IMFMediaType_GetUINT32(curType, &g_MF_MT_AUDIO_BITS_PER_SAMPLE, &bits);
-    IMFMediaType_Release(curType);
-    if (ch < 1 || ch > 8) {
-        IMFMediaType* pStereo = NULL;
-        if (SUCCEEDED(pMFCreateMediaType(&pStereo)) && pStereo) {
-            IMFMediaType_SetGUID(pStereo, &g_MF_MT_MAJOR_TYPE, &g_MFMediaType_Audio);
-            IMFMediaType_SetGUID(pStereo, &g_MF_MT_SUBTYPE, &g_MFAudioFormat_PCM);
-            IMFMediaType_SetUINT32(pStereo, &g_MF_MT_AUDIO_NUM_CHANNELS, 2);
-            IMFMediaType_SetUINT32(pStereo, &g_MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
-            if (SUCCEEDED(IMFSourceReader_SetCurrentMediaType(reader, MF_SOURCE_READER_FIRST_AUDIO_STREAM, NULL, pStereo))) {
-                ch = 2; bits = 16;
-            }
-            IMFMediaType_Release(pStereo);
+    buf[got] = 0;
+    CloseHandle(hRd);
+    WaitForSingleObject(pi.hProcess, 2500);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+
+    const char* dp = strstr(buf, "Duration: ");
+    if (dp && out_dur) {
+        int hh = 0, mm = 0;
+        double ss = 0.0;
+        if (sscanf(dp + 10, "%d:%d:%lf", &hh, &mm, &ss) == 3) {
+            *out_dur = (double)hh * 3600.0 + (double)mm * 60.0 + ss;
         }
     }
-    if (ch < 1 || ch > 8 || rate == 0 || bits != 16) {
-        IMFSourceReader_Release(reader);
-        return -1;
-    }
-
-    PROPVARIANT var;
-    memset(&var, 0, sizeof(var));
-    uint64_t total_frames = 0;
-    if (SUCCEEDED(IMFSourceReader_GetPresentationAttribute(reader, MF_SOURCE_READER_MEDIASOURCE, &g_MF_PD_DURATION, &var))) {
-        if (var.vt == VT_UI8 || var.vt == VT_I8) {
-            total_frames = (uint64_t)((double)var.uhVal.QuadPart * (double)rate / 10000000.0);
-        }
-    }
-
-    WinMFDec* mf = (WinMFDec*)calloc(1, sizeof(WinMFDec));
-    if (!mf) { IMFSourceReader_Release(reader); return -1; }
-    mf->reader = reader;
-    d->fmt = FMT_MF;
-    d->nat = mf;
-    d->channels = ch;
-    d->rate = rate;
-    d->total_frames = total_frames;
+    if (has_audio && strstr(buf, "Audio:")) *has_audio = 1;
     return 0;
 }
 
+static void win_ff_stop(WinFFDec* ff) {
+    if (ff->hRead) { CloseHandle(ff->hRead); ff->hRead = NULL; }
+    if (ff->hProc) {
+        TerminateProcess(ff->hProc, 0);
+        WaitForSingleObject(ff->hProc, 500);
+        CloseHandle(ff->hProc);
+        ff->hProc = NULL;
+    }
+}
+
+static int win_ff_read_exact(HANDLE h, void* dst, size_t n) {
+    size_t got = 0;
+    uint8_t* p = (uint8_t*)dst;
+    while (got < n) {
+        DWORD nr = 0;
+        if (!ReadFile(h, p + got, (DWORD)(n - got), &nr, NULL) || nr == 0) return -1;
+        got += (size_t)nr;
+    }
+    return 0;
+}
+
+static int win_ff_skip_wav(HANDLE h) {
+    uint8_t hdr[12];
+    if (win_ff_read_exact(h, hdr, 12) != 0) return -1;
+    if (memcmp(hdr, "RIFF", 4) != 0 || memcmp(hdr + 8, "WAVE", 4) != 0) return -1;
+    for (int iter = 0; iter < 32; ++iter) {
+        uint8_t ch[8];
+        if (win_ff_read_exact(h, ch, 8) != 0) return -1;
+        uint32_t sz = (uint32_t)ch[4] | ((uint32_t)ch[5] << 8) | ((uint32_t)ch[6] << 16) | ((uint32_t)ch[7] << 24);
+        if (memcmp(ch, "data", 4) == 0) return 0;
+        uint32_t skip = sz + (sz & 1u);
+        if (skip > 1024u * 1024u) return -1;
+        uint8_t dump[256];
+        while (skip > 0) {
+            size_t k = skip > sizeof(dump) ? sizeof(dump) : skip;
+            if (win_ff_read_exact(h, dump, k) != 0) return -1;
+            skip -= (uint32_t)k;
+        }
+    }
+    return -1;
+}
+
+static int win_ff_spawn(WinFFDec* ff, uint32_t rate, uint32_t ch, double start_sec) {
+    char cmd[1800];
+    snprintf(cmd, sizeof(cmd),
+             "\"%s\" -v error -nostdin -ss %.3f -i \"%s\" -vn -sn -dn -f wav -acodec pcm_s16le -ac %u -ar %u pipe:1",
+             ff->ffmpeg, start_sec, ff->path, ch, rate);
+    wchar_t wcmd[1800];
+    if (!plat_utf8_to_wide(cmd, wcmd, 1800)) return -1;
+
+    SECURITY_ATTRIBUTES sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE hRd = NULL, hWr = NULL;
+    if (!CreatePipe(&hRd, &hWr, &sa, 128 * 1024)) return -1;
+    SetHandleInformation(hRd, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof(si));
+    memset(&pi, 0, sizeof(pi));
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    si.hStdOutput = hWr;
+    si.hStdError  = GetStdHandle(STD_ERROR_HANDLE);
+
+    BOOL ok = CreateProcessW(NULL, wcmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
+    CloseHandle(hWr);
+    if (!ok) { CloseHandle(hRd); return -1; }
+    CloseHandle(pi.hThread);
+    ff->hRead = hRd;
+    ff->hProc = pi.hProcess;
+    ff->skip_wav = 1;
+    return 0;
+}
+
+static int win_ff_open(Decoder* d, const char* path, int probe_only) {
+    char ffp[600];
+    if (!dec_find_ffmpeg(ffp, sizeof(ffp))) return -1;
+    double dur = 0.0;
+    int has_a = 0;
+    win_ff_probe_dur(ffp, path, &dur, &has_a);
+    if (!has_a) return -1;
+    WinFFDec* ff = (WinFFDec*)calloc(1, sizeof(WinFFDec));
+    if (!ff) return -1;
+    snprintf(ff->ffmpeg, sizeof(ff->ffmpeg), "%s", ffp);
+    snprintf(ff->path, sizeof(ff->path), "%s", path);
+    uint32_t rate = 48000, ch = 2;
+    if (!probe_only) {
+        if (win_ff_spawn(ff, rate, ch, 0.0) != 0) {
+            free(ff);
+            return -1;
+        }
+    }
+    d->fmt = FMT_FFPIPE;
+    d->nat = ff;
+    d->channels = ch;
+    d->rate = rate;
+    d->total_frames = (dur > 0.0) ? (uint64_t)(dur * (double)rate) : 0;
+    return 0;
+}
+
+static int native_open_ex(Decoder* d, const char* path, int probe_only) {
+    if (mf_ensure_init()) {
+        wchar_t wpath[1024];
+        if (plat_utf8_to_wide(path, wpath, 1024)) {
+            IMFSourceReader* reader = NULL;
+            if (SUCCEEDED(pMFCreateSourceReaderFromURL(wpath, NULL, &reader)) && reader) {
+                IMFSourceReader_SetStreamSelection(reader, MF_SOURCE_READER_ALL_STREAMS, FALSE);
+                if (SUCCEEDED(IMFSourceReader_SetStreamSelection(reader, MF_SOURCE_READER_FIRST_AUDIO_STREAM, TRUE))) {
+                    IMFMediaType* pType = NULL;
+                    if (SUCCEEDED(pMFCreateMediaType(&pType)) && pType) {
+                        IMFMediaType_SetGUID(pType, &g_MF_MT_MAJOR_TYPE, &g_MFMediaType_Audio);
+                        IMFMediaType_SetGUID(pType, &g_MF_MT_SUBTYPE, &g_MFAudioFormat_PCM);
+                        IMFMediaType_SetUINT32(pType, &g_MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+                        HRESULT hr = IMFSourceReader_SetCurrentMediaType(reader, MF_SOURCE_READER_FIRST_AUDIO_STREAM, NULL, pType);
+                        IMFMediaType_Release(pType);
+                        if (SUCCEEDED(hr)) {
+                            IMFMediaType* curType = NULL;
+                            if (SUCCEEDED(IMFSourceReader_GetCurrentMediaType(reader, MF_SOURCE_READER_FIRST_AUDIO_STREAM, &curType)) && curType) {
+                                UINT32 ch = 0, rate = 0, bits = 0;
+                                IMFMediaType_GetUINT32(curType, &g_MF_MT_AUDIO_NUM_CHANNELS, &ch);
+                                IMFMediaType_GetUINT32(curType, &g_MF_MT_AUDIO_SAMPLES_PER_SECOND, &rate);
+                                IMFMediaType_GetUINT32(curType, &g_MF_MT_AUDIO_BITS_PER_SAMPLE, &bits);
+                                IMFMediaType_Release(curType);
+                                if (ch < 1 || ch > 8) {
+                                    IMFMediaType* pStereo = NULL;
+                                    if (SUCCEEDED(pMFCreateMediaType(&pStereo)) && pStereo) {
+                                        IMFMediaType_SetGUID(pStereo, &g_MF_MT_MAJOR_TYPE, &g_MFMediaType_Audio);
+                                        IMFMediaType_SetGUID(pStereo, &g_MF_MT_SUBTYPE, &g_MFAudioFormat_PCM);
+                                        IMFMediaType_SetUINT32(pStereo, &g_MF_MT_AUDIO_NUM_CHANNELS, 2);
+                                        IMFMediaType_SetUINT32(pStereo, &g_MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+                                        if (SUCCEEDED(IMFSourceReader_SetCurrentMediaType(reader, MF_SOURCE_READER_FIRST_AUDIO_STREAM, NULL, pStereo))) {
+                                            ch = 2; bits = 16;
+                                        }
+                                        IMFMediaType_Release(pStereo);
+                                    }
+                                }
+                                if (ch >= 1 && ch <= 8 && rate > 0 && bits == 16) {
+                                    PROPVARIANT var;
+                                    memset(&var, 0, sizeof(var));
+                                    uint64_t total_frames = 0;
+                                    if (SUCCEEDED(IMFSourceReader_GetPresentationAttribute(reader, MF_SOURCE_READER_MEDIASOURCE, &g_MF_PD_DURATION, &var))) {
+                                        if (var.vt == VT_UI8 || var.vt == VT_I8) {
+                                            total_frames = (uint64_t)((double)var.uhVal.QuadPart * (double)rate / 10000000.0);
+                                        }
+                                    }
+                                    WinMFDec* mf = (WinMFDec*)calloc(1, sizeof(WinMFDec));
+                                    if (mf) {
+                                        mf->reader = reader;
+                                        d->fmt = FMT_MF;
+                                        d->nat = mf;
+                                        d->channels = ch;
+                                        d->rate = rate;
+                                        d->total_frames = total_frames;
+                                        return 0;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                IMFSourceReader_Release(reader);
+            }
+        }
+    }
+    /* Fallback to FFmpeg pipe for FLV, MKV/AC3/DTS, AVI/DivX, OGV, RMVB, APE, WV, etc. */
+    return win_ff_open(d, path, probe_only);
+}
+
 static int native_read(Decoder* d, int16_t* out, int want) {
+    if (d->fmt == FMT_FFPIPE) {
+        WinFFDec* ff = (WinFFDec*)d->nat;
+        if (!ff || !ff->hRead || want <= 0) return 0;
+        if (ff->skip_wav) {
+            ff->skip_wav = 0;
+            if (win_ff_skip_wav(ff->hRead) != 0) return 0;
+        }
+        size_t fb = (size_t)d->channels * sizeof(int16_t);
+        size_t want_bytes = (size_t)want * fb;
+        size_t got = 0;
+        char* p = (char*)out;
+        while (got < want_bytes) {
+            DWORD nr = 0;
+            if (!ReadFile(ff->hRead, p + got, (DWORD)(want_bytes - got), &nr, NULL) || nr == 0) break;
+            got += (size_t)nr;
+        }
+        return (int)(got / fb);
+    }
     WinMFDec* mf = (WinMFDec*)d->nat;
     if (!mf || !mf->reader || want <= 0) return 0;
     int nc = (int)d->channels;
@@ -364,6 +629,12 @@ static int native_read(Decoder* d, int16_t* out, int want) {
 }
 
 static int native_seek(Decoder* d, uint64_t frame) {
+    if (d->fmt == FMT_FFPIPE) {
+        WinFFDec* ff = (WinFFDec*)d->nat;
+        if (!ff || d->rate == 0) return -1;
+        win_ff_stop(ff);
+        return win_ff_spawn(ff, d->rate, d->channels, (double)frame / (double)d->rate);
+    }
     WinMFDec* mf = (WinMFDec*)d->nat;
     if (!mf || !mf->reader || d->rate == 0) return -1;
     mf->buf_pos = mf->buf_frames = 0;
@@ -377,6 +648,15 @@ static int native_seek(Decoder* d, uint64_t frame) {
 }
 
 static void native_close(Decoder* d) {
+    if (d->fmt == FMT_FFPIPE) {
+        WinFFDec* ff = (WinFFDec*)d->nat;
+        if (ff) {
+            win_ff_stop(ff);
+            free(ff);
+            d->nat = NULL;
+        }
+        return;
+    }
     WinMFDec* mf = (WinMFDec*)d->nat;
     if (mf) {
         if (mf->reader) IMFSourceReader_Release(mf->reader);
@@ -389,60 +669,127 @@ static void native_close(Decoder* d) {
 #elif defined(__APPLE__)
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <unistd.h>
+#include <signal.h>
+#include <sys/wait.h>
 
 typedef struct {
     ExtAudioFileRef ref;
 } MacATDec;
 
-static int native_open(Decoder* d, const char* path) {
+typedef struct {
+    char ffmpeg[600];
+    char path[600];
+    int fd;
+    pid_t pid;
+} MacFFDec;
+
+static int mac_ff_spawn(MacFFDec* ff, uint32_t rate, uint32_t ch, double start_sec) {
+    int pfd[2];
+    if (pipe(pfd) != 0) return -1;
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(pfd[0]);
+        dup2(pfd[1], STDOUT_FILENO);
+        close(pfd[1]);
+        char ss_buf[32], ac_buf[16], ar_buf[16];
+        snprintf(ss_buf, sizeof(ss_buf), "%.3f", start_sec);
+        snprintf(ac_buf, sizeof(ac_buf), "%u", ch);
+        snprintf(ar_buf, sizeof(ar_buf), "%u", rate);
+        char* argv[] = {
+            ff->ffmpeg, "-v", "error", "-nostdin",
+            "-ss", ss_buf, "-i", ff->path,
+            "-vn", "-sn", "-dn",
+            "-f", "s16le", "-acodec", "pcm_s16le",
+            "-ac", ac_buf, "-ar", ar_buf, "pipe:1", NULL
+        };
+        execvp(ff->ffmpeg, argv);
+        _exit(127);
+    }
+    close(pfd[1]);
+    if (pid < 0) { close(pfd[0]); return -1; }
+    ff->fd = pfd[0];
+    ff->pid = pid;
+    return 0;
+}
+
+static void mac_ff_stop(MacFFDec* ff) {
+    if (ff->fd >= 0) { close(ff->fd); ff->fd = -1; }
+    if (ff->pid > 0) { kill(ff->pid, SIGTERM); waitpid(ff->pid, NULL, 0); ff->pid = -1; }
+}
+
+static int native_open_ex(Decoder* d, const char* path, int probe_only) {
     CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8*)path, (CFIndex)strlen(path), false);
-    if (!url) return -1;
-    ExtAudioFileRef ref = NULL;
-    OSStatus st = ExtAudioFileOpenURL(url, &ref);
-    CFRelease(url);
-    if (st != noErr || !ref) return -1;
-
-    AudioStreamBasicDescription srcFmt;
-    UInt32 propSz = sizeof(srcFmt);
-    memset(&srcFmt, 0, sizeof(srcFmt));
-    if (ExtAudioFileGetProperty(ref, kExtAudioFileProperty_FileDataFormat, &propSz, &srcFmt) != noErr ||
-        srcFmt.mSampleRate <= 0 || srcFmt.mChannelsPerFrame < 1) {
-        ExtAudioFileDispose(ref);
-        return -1;
+    if (url) {
+        ExtAudioFileRef ref = NULL;
+        OSStatus st = ExtAudioFileOpenURL(url, &ref);
+        CFRelease(url);
+        if (st == noErr && ref) {
+            AudioStreamBasicDescription srcFmt;
+            UInt32 propSz = sizeof(srcFmt);
+            memset(&srcFmt, 0, sizeof(srcFmt));
+            if (ExtAudioFileGetProperty(ref, kExtAudioFileProperty_FileDataFormat, &propSz, &srcFmt) == noErr &&
+                srcFmt.mSampleRate > 0 && srcFmt.mChannelsPerFrame >= 1) {
+                UInt32 ch = srcFmt.mChannelsPerFrame > 8 ? 2 : srcFmt.mChannelsPerFrame;
+                AudioStreamBasicDescription dstFmt;
+                memset(&dstFmt, 0, sizeof(dstFmt));
+                dstFmt.mSampleRate = srcFmt.mSampleRate;
+                dstFmt.mFormatID = kAudioFormatLinearPCM;
+                dstFmt.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
+                dstFmt.mBitsPerChannel = 16;
+                dstFmt.mChannelsPerFrame = ch;
+                dstFmt.mBytesPerFrame = ch * 2;
+                dstFmt.mFramesPerPacket = 1;
+                dstFmt.mBytesPerPacket = ch * 2;
+                if (ExtAudioFileSetProperty(ref, kExtAudioFileProperty_ClientDataFormat, sizeof(dstFmt), &dstFmt) == noErr) {
+                    SInt64 totalFrames = 0;
+                    propSz = sizeof(totalFrames);
+                    ExtAudioFileGetProperty(ref, kExtAudioFileProperty_FileLengthFrames, &propSz, &totalFrames);
+                    MacATDec* at = (MacATDec*)calloc(1, sizeof(MacATDec));
+                    if (at) {
+                        at->ref = ref;
+                        d->fmt = FMT_AT;
+                        d->nat = at;
+                        d->channels = ch;
+                        d->rate = (uint32_t)(srcFmt.mSampleRate + 0.5);
+                        d->total_frames = totalFrames > 0 ? (uint64_t)totalFrames : 0;
+                        return 0;
+                    }
+                }
+            }
+            ExtAudioFileDispose(ref);
+        }
     }
-    UInt32 ch = srcFmt.mChannelsPerFrame > 8 ? 2 : srcFmt.mChannelsPerFrame;
-
-    AudioStreamBasicDescription dstFmt;
-    memset(&dstFmt, 0, sizeof(dstFmt));
-    dstFmt.mSampleRate = srcFmt.mSampleRate;
-    dstFmt.mFormatID = kAudioFormatLinearPCM;
-    dstFmt.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
-    dstFmt.mBitsPerChannel = 16;
-    dstFmt.mChannelsPerFrame = ch;
-    dstFmt.mBytesPerFrame = ch * 2;
-    dstFmt.mFramesPerPacket = 1;
-    dstFmt.mBytesPerPacket = ch * 2;
-    if (ExtAudioFileSetProperty(ref, kExtAudioFileProperty_ClientDataFormat, sizeof(dstFmt), &dstFmt) != noErr) {
-        ExtAudioFileDispose(ref);
-        return -1;
-    }
-
-    SInt64 totalFrames = 0;
-    propSz = sizeof(totalFrames);
-    ExtAudioFileGetProperty(ref, kExtAudioFileProperty_FileLengthFrames, &propSz, &totalFrames);
-
-    MacATDec* at = (MacATDec*)calloc(1, sizeof(MacATDec));
-    if (!at) { ExtAudioFileDispose(ref); return -1; }
-    at->ref = ref;
-    d->fmt = FMT_AT;
-    d->nat = at;
-    d->channels = ch;
-    d->rate = (uint32_t)(srcFmt.mSampleRate + 0.5);
-    d->total_frames = totalFrames > 0 ? (uint64_t)totalFrames : 0;
+    char ffp[600];
+    if (!dec_find_ffmpeg(ffp, sizeof(ffp))) return -1;
+    MacFFDec* ff = (MacFFDec*)calloc(1, sizeof(MacFFDec));
+    if (!ff) return -1;
+    ff->fd = -1; ff->pid = -1;
+    snprintf(ff->ffmpeg, sizeof(ff->ffmpeg), "%s", ffp);
+    snprintf(ff->path, sizeof(ff->path), "%s", path);
+    if (!probe_only && mac_ff_spawn(ff, 48000, 2, 0.0) != 0) { free(ff); return -1; }
+    d->fmt = FMT_FFPIPE;
+    d->nat = ff;
+    d->channels = 2;
+    d->rate = 48000;
+    d->total_frames = 0;
     return 0;
 }
 
 static int native_read(Decoder* d, int16_t* out, int want) {
+    if (d->fmt == FMT_FFPIPE) {
+        MacFFDec* ff = (MacFFDec*)d->nat;
+        if (!ff || ff->fd < 0 || want <= 0) return 0;
+        size_t fb = (size_t)d->channels * sizeof(int16_t);
+        size_t want_bytes = (size_t)want * fb, got = 0;
+        char* p = (char*)out;
+        while (got < want_bytes) {
+            ssize_t r = read(ff->fd, p + got, want_bytes - got);
+            if (r <= 0) break;
+            got += (size_t)r;
+        }
+        return (int)(got / fb);
+    }
     MacATDec* at = (MacATDec*)d->nat;
     if (!at || !at->ref || want <= 0) return 0;
     UInt32 ioFrames = (UInt32)want;
@@ -456,12 +803,23 @@ static int native_read(Decoder* d, int16_t* out, int want) {
 }
 
 static int native_seek(Decoder* d, uint64_t frame) {
+    if (d->fmt == FMT_FFPIPE) {
+        MacFFDec* ff = (MacFFDec*)d->nat;
+        if (!ff || d->rate == 0) return -1;
+        mac_ff_stop(ff);
+        return mac_ff_spawn(ff, d->rate, d->channels, (double)frame / (double)d->rate);
+    }
     MacATDec* at = (MacATDec*)d->nat;
     if (!at || !at->ref) return -1;
     return ExtAudioFileSeek(at->ref, (SInt64)frame) == noErr ? 0 : -1;
 }
 
 static void native_close(Decoder* d) {
+    if (d->fmt == FMT_FFPIPE) {
+        MacFFDec* ff = (MacFFDec*)d->nat;
+        if (ff) { mac_ff_stop(ff); free(ff); d->nat = NULL; }
+        return;
+    }
     MacATDec* at = (MacATDec*)d->nat;
     if (at) {
         if (at->ref) ExtAudioFileDispose(at->ref);
@@ -519,7 +877,7 @@ static void ff_stop_proc(LinuxFFDec* ff) {
     }
 }
 
-static int native_open(Decoder* d, const char* path) {
+static int native_open_ex(Decoder* d, const char* path, int probe_only) {
     uint32_t ch = 2, rate = 44100;
     double dur = 0.0;
     int pfd[2];
@@ -566,7 +924,7 @@ static int native_open(Decoder* d, const char* path) {
     if (!ff) return -1;
     ff->fd = -1; ff->pid = -1;
     snprintf(ff->path, sizeof(ff->path), "%s", path);
-    if (ff_spawn(ff, rate, ch, 0.0) != 0) { free(ff); return -1; }
+    if (!probe_only && ff_spawn(ff, rate, ch, 0.0) != 0) { free(ff); return -1; }
     d->fmt = FMT_FFPIPE;
     d->nat = ff;
     d->channels = ch;
@@ -607,14 +965,29 @@ static void native_close(Decoder* d) {
 }
 
 #else
-static int native_open(Decoder* d, const char* path) { (void)d; (void)path; return -1; }
+static int native_open_ex(Decoder* d, const char* path, int probe_only) { (void)d; (void)path; (void)probe_only; return -1; }
 static int native_read(Decoder* d, int16_t* out, int want) { (void)d; (void)out; (void)want; return 0; }
 static int native_seek(Decoder* d, uint64_t frame) { (void)d; (void)frame; return -1; }
 static void native_close(Decoder* d) { (void)d; }
 #endif
 
 // ---------------- 公共接口 ----------------
+int dec_is_video(const char* path) {
+    if (!path || !*path) return 0;
+    return ci_ends_with(path, ".mp4")  || ci_ends_with(path, ".mkv")  ||
+           ci_ends_with(path, ".mov")  || ci_ends_with(path, ".avi")  ||
+           ci_ends_with(path, ".webm") || ci_ends_with(path, ".flv")  ||
+           ci_ends_with(path, ".m4v")  || ci_ends_with(path, ".wmv")  ||
+           ci_ends_with(path, ".ts")   || ci_ends_with(path, ".m2ts") ||
+           ci_ends_with(path, ".mts")  || ci_ends_with(path, ".mpg")  ||
+           ci_ends_with(path, ".mpeg") || ci_ends_with(path, ".ogv")  ||
+           ci_ends_with(path, ".3gp")  || ci_ends_with(path, ".asf")  ||
+           ci_ends_with(path, ".f4v")  || ci_ends_with(path, ".vob")  ||
+           ci_ends_with(path, ".rmvb");
+}
+
 int dec_is_audio(const char* path) {
+    if (!path || !*path) return 0;
     if (ci_ends_with(path, ".mp3") || ci_ends_with(path, ".flac") ||
         ci_ends_with(path, ".wav") || ci_ends_with(path, ".wave") ||
         ci_ends_with(path, ".ogg") || ci_ends_with(path, ".oga") ||
@@ -623,14 +996,22 @@ int dec_is_audio(const char* path) {
     }
 #ifndef __SWITCH__
     if (ci_ends_with(path, ".m4a") || ci_ends_with(path, ".aac") ||
-        ci_ends_with(path, ".mp4") || ci_ends_with(path, ".m4b") ||
-        ci_ends_with(path, ".alac") || ci_ends_with(path, ".opus") ||
-        ci_ends_with(path, ".wma") || ci_ends_with(path, ".caf") ||
-        ci_ends_with(path, ".ape") || ci_ends_with(path, ".wv")) {
+        ci_ends_with(path, ".m4b") || ci_ends_with(path, ".alac") ||
+        ci_ends_with(path, ".opus") || ci_ends_with(path, ".wma") ||
+        ci_ends_with(path, ".caf") || ci_ends_with(path, ".ape") ||
+        ci_ends_with(path, ".wv")) {
         return 1;
     }
 #endif
     return 0;
+}
+
+int dec_is_media(const char* path) {
+#ifdef __SWITCH__
+    return dec_is_audio(path);
+#else
+    return dec_is_audio(path) || dec_is_video(path);
+#endif
 }
 
 static int dec_open_ex(Decoder* d, const char* path, int build_seek_tbl) {
@@ -719,7 +1100,7 @@ static int dec_open_ex(Decoder* d, const char* path, int build_seek_tbl) {
     if (ci_ends_with(path, ".aiff") || ci_ends_with(path, ".aif") || ci_ends_with(path, ".aifc")) {
         if (aiff_open(d, path) == 0) return 0;
     }
-    if (native_open(d, path) == 0) return 0;
+    if (native_open_ex(d, path, build_seek_tbl ? 0 : 1) == 0) return 0;
     memset(d, 0, sizeof(*d));
     return -1;
 }

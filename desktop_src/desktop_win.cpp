@@ -168,8 +168,8 @@ struct WinState {
     int text_enabled = 0;
     std::deque<TextEvent> text_q;
 
-    std::string drop_path;
-    int has_drop = 0;
+    std::deque<std::string> drop_q;
+    std::string drop_ret;
     std::string cfg_dir;
 };
 
@@ -548,8 +548,8 @@ LRESULT CALLBACK win_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_GETMINMAXINFO: {
         auto* mm = reinterpret_cast<MINMAXINFO*>(lp);
         if (hwnd) refresh_dpi_scale(hwnd);
-        LONG mw = static_cast<LONG>(840 * g_win.dpi_scale);
-        LONG mh = static_cast<LONG>(520 * g_win.dpi_scale);
+        LONG mw = static_cast<LONG>(390 * g_win.dpi_scale);
+        LONG mh = static_cast<LONG>(560 * g_win.dpi_scale);
         HMONITOR hm = MonitorFromWindow(hwnd ? hwnd : GetDesktopWindow(), MONITOR_DEFAULTTOPRIMARY);
         MONITORINFO mi{};
         mi.cbSize = sizeof(mi);
@@ -774,6 +774,7 @@ LRESULT CALLBACK win_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (ctrl && wp == 'O') { g_win.hotkey = 'f'; return 0; }
         if (wp == VK_OEM_2 || wp == 'S') { g_win.hotkey = 's'; return 0; }
         if (wp == 'F') { g_win.key_down_pending |= BTN_X; return 0; }
+        if (wp == 'I') { g_win.hotkey = 'i'; return 0; }
         if (wp == 'O') { g_win.hotkey = 'f'; return 0; }
         if (wp == 'M') { g_win.hotkey = 'm'; return 0; }
         if (wp == 'D') { g_win.hotkey = 'c'; return 0; }
@@ -800,12 +801,15 @@ LRESULT CALLBACK win_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_DROPFILES: {
         auto hd = reinterpret_cast<HDROP>(wp);
-        wchar_t wpath[600]{};
-        if (DragQueryFileW(hd, 0, wpath, 600) > 0) {
-            char u8[600]{};
-            plat_wide_to_utf8(wpath, u8, sizeof(u8));
-            g_win.drop_path = u8;
-            g_win.has_drop = 1;
+        const UINT cnt = DragQueryFileW(hd, 0xFFFFFFFFu, nullptr, 0);
+        const UINT lim = std::min<UINT>(cnt, 64u);
+        for (UINT i = 0; i < lim; ++i) {
+            wchar_t wpath[600]{};
+            if (DragQueryFileW(hd, i, wpath, 600) > 0) {
+                char u8[600]{};
+                plat_wide_to_utf8(wpath, u8, sizeof(u8));
+                if (u8[0]) g_win.drop_q.emplace_back(u8);
+            }
         }
         DragFinish(hd);
         return 0;
@@ -868,13 +872,21 @@ int be_init(void) {
 
     int init_w = static_cast<int>(1280.0f * init_scale);
     int init_h = static_cast<int>(800.0f * init_scale);
+    if (const char* ew = std::getenv("ORPHEUS_WIN_W")) {
+        int v = std::atoi(ew);
+        if (v >= 360 && v <= 3840) init_w = static_cast<int>(static_cast<float>(v) * init_scale);
+    }
+    if (const char* eh = std::getenv("ORPHEUS_WIN_H")) {
+        int v = std::atoi(eh);
+        if (v >= 500 && v <= 2160) init_h = static_cast<int>(static_cast<float>(v) * init_scale);
+    }
     if (work_w > 0 && work_h > 0) {
-        const int max_w = static_cast<int>(work_w * 0.88);
-        const int max_h = static_cast<int>(work_h * 0.88);
+        const int max_w = static_cast<int>(work_w * 0.92);
+        const int max_h = static_cast<int>(work_h * 0.92);
         if (init_w > max_w) init_w = max_w;
         if (init_h > max_h) init_h = max_h;
-        if (init_w < 960 && work_w >= 960) init_w = 960;
-        if (init_h < 600 && work_h >= 600) init_h = 600;
+        if (init_w < 390 && work_w >= 390) init_w = 390;
+        if (init_h < 560 && work_h >= 560) init_h = 560;
     }
     RECT rc = { 0, 0, init_w, init_h };
     const DWORD style = WS_OVERLAPPEDWINDOW | WS_VISIBLE;
@@ -888,7 +900,7 @@ int be_init(void) {
     g_win.hwnd = CreateWindowExW(
         WS_EX_ACCEPTFILES,
         L"SirenePlayerWindow",
-        L"Sir\x00E8ne \x00B7 \x672C\x5730\x97F3\x4E50\x64AD\x653E\x5668",
+        L"Orpheus \x00B7 \x97F3\x89C6\x9891\x64AD\x653E\x5668",
         style,
         win_x, win_y,
         win_w, win_h,
@@ -1103,9 +1115,10 @@ int be_is_desktop(void) { return 1; }
 int be_wheel_delta(void) { return g_win.wheel_frame; }
 
 const char* be_poll_dropped_path(void) {
-    if (!g_win.has_drop) return nullptr;
-    g_win.has_drop = 0;
-    return g_win.drop_path.c_str();
+    if (g_win.drop_q.empty()) return nullptr;
+    g_win.drop_ret = std::move(g_win.drop_q.front());
+    g_win.drop_q.pop_front();
+    return g_win.drop_ret.c_str();
 }
 
 int be_pick_folder(char* out, size_t cap) {
@@ -1145,6 +1158,60 @@ int be_pick_image(char* out, size_t cap) {
     for (char* p = out; *p; ++p) if (*p == '\\') *p = '/';
     be_touch_reset();
     return out[0] ? 1 : 0;
+}
+
+int be_pick_media(char paths[][600], int max_paths) {
+    if (!paths || max_paths <= 0) return 0;
+    std::vector<wchar_t> wbuf(65536, 0);
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_win.hwnd;
+    ofn.lpstrFilter =
+        L"\x89C6\x9891\x6587\x4EF6 (*.mp4;*.mkv;*.mov;*.avi;*.webm;*.flv;*.m4v;*.wmv;*.ts;*.mpg;*.ogv;*.3gp)\0"
+        L"*.mp4;*.mkv;*.mov;*.avi;*.webm;*.flv;*.m4v;*.wmv;*.ts;*.m2ts;*.mts;*.mpg;*.mpeg;*.ogv;*.3gp;*.asf;*.f4v;*.vob;*.rmvb\0"
+        L"\x6240\x6709\x97F3\x89C6\x9891\x5A92\x4F53\0"
+        L"*.mp4;*.mkv;*.mov;*.avi;*.webm;*.flv;*.m4v;*.wmv;*.ts;*.m2ts;*.mpg;*.mpeg;*.ogv;*.3gp;*.mp3;*.flac;*.wav;*.ogg;*.m4a;*.aac;*.opus;*.aiff;*.wma;*.ape;*.wv\0"
+        L"\x97F3\x9891\x6587\x4EF6 (*.flac;*.mp3;*.wav;*.ogg;*.m4a;*.aac;*.opus;*.aiff)\0"
+        L"*.flac;*.mp3;*.wav;*.wave;*.ogg;*.oga;*.m4a;*.aac;*.opus;*.aiff;*.aif;*.aifc;*.wma;*.ape;*.wv\0"
+        L"\x6240\x6709\x6587\x4EF6 (*.*)\0*.*\0";
+    ofn.lpstrFile = wbuf.data();
+    ofn.nMaxFile = static_cast<DWORD>(wbuf.size());
+    ofn.lpstrTitle = L"\x5BFC\x5165\x89C6\x9891\x6216\x97F3\x9891\x6587\x4EF6 \x00B7 Orpheus";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER | OFN_ALLOWMULTISELECT;
+    if (!GetOpenFileNameW(&ofn)) {
+        be_touch_reset();
+        return 0;
+    }
+
+    int count = 0;
+    const wchar_t* p = wbuf.data();
+    const size_t first_len = std::wcslen(p);
+    if (first_len == 0) { be_touch_reset(); return 0; }
+    const wchar_t* next = p + first_len + 1;
+    if (*next == 0) {
+        /* Single file selected */
+        plat_wide_to_utf8(p, paths[0], 600);
+        for (char* q = paths[0]; *q; ++q) if (*q == '\\') *q = '/';
+        if (paths[0][0]) count = 1;
+    } else {
+        /* Multi-file: p = folder, subsequent null-terminated strings = filenames */
+        char dir_u8[512]{};
+        plat_wide_to_utf8(p, dir_u8, sizeof(dir_u8));
+        for (char* q = dir_u8; *q; ++q) if (*q == '\\') *q = '/';
+        size_t dl = std::strlen(dir_u8);
+        while (dl > 1 && dir_u8[dl - 1] == '/') dir_u8[--dl] = 0;
+        while (*next && count < max_paths) {
+            char fn_u8[512]{};
+            plat_wide_to_utf8(next, fn_u8, sizeof(fn_u8));
+            if (fn_u8[0]) {
+                snprintf(paths[count], 600, "%s/%s", dir_u8, fn_u8);
+                ++count;
+            }
+            next += std::wcslen(next) + 1;
+        }
+    }
+    be_touch_reset();
+    return count;
 }
 
 void be_text_input(int enable) {
@@ -1189,21 +1256,22 @@ void be_set_cli_path(const char* p) {
     int wargc = 0;
     LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);
     if (wargv) {
-        if (wargc > 1 && wargv[1] && wargv[1][0]) {
-            char u8[600]{};
-            plat_wide_to_utf8(wargv[1], u8, sizeof(u8));
-            for (char* q = u8; *q; ++q) if (*q == '\\') *q = '/';
-            g_win.drop_path = u8;
-            g_win.has_drop = 1;
-            LocalFree(wargv);
-            return;
+        int added = 0;
+        for (int i = 1; i < wargc; ++i) {
+            if (wargv[i] && wargv[i][0]) {
+                char u8[600]{};
+                plat_wide_to_utf8(wargv[i], u8, sizeof(u8));
+                for (char* q = u8; *q; ++q) if (*q == '\\') *q = '/';
+                if (u8[0]) { g_win.drop_q.emplace_back(u8); ++added; }
+            }
         }
         LocalFree(wargv);
+        if (added > 0) return;
     }
     if (!p || !*p) return;
-    g_win.drop_path = p;
-    std::replace(g_win.drop_path.begin(), g_win.drop_path.end(), '\\', '/');
-    g_win.has_drop = 1;
+    std::string s(p);
+    std::replace(s.begin(), s.end(), '\\', '/');
+    g_win.drop_q.push_back(std::move(s));
 }
 
 int be_default_music_dirs(char dirs[][600], int max_dirs) {
@@ -1313,10 +1381,10 @@ void be_set_media_state(int has_track, int playing, float frac, const char* titl
 
     char cap[512]{};
     if (ht && title && title[0]) {
-        if (artist && artist[0]) snprintf(cap, sizeof(cap), "%.180s - %.100s \xC2\xB7 Sir\xC3\xA8ne", title, artist);
-        else                     snprintf(cap, sizeof(cap), "%.180s \xC2\xB7 Sir\xC3\xA8ne", title);
+        if (artist && artist[0]) snprintf(cap, sizeof(cap), "%.180s - %.100s \xC2\xB7 Orpheus", title, artist);
+        else                     snprintf(cap, sizeof(cap), "%.180s \xC2\xB7 Orpheus", title);
     } else {
-        snprintf(cap, sizeof(cap), "Sir\xC3\xA8ne \xC2\xB7 \xE6\x9C\xAC\xE5\x9C\xB0\xE9\x9F\xB3\xE4\xB9\x90\xE6\x92\xAD\xE6\x94\xBE\xE5\x99\xA8");
+        snprintf(cap, sizeof(cap), "Orpheus \xC2\xB7 \xE9\x9F\xB3\xE8\xA7\x86\xE9\xA2\x91\xE6\x92\xAD\xE6\x94\xBE\xE5\x99\xA8");
     }
 
     const bool title_changed = (g_win.last_title != cap);

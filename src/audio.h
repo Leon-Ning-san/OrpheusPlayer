@@ -20,6 +20,8 @@ void audio_stop(void);
 
 void audio_set_volume(float v);
 float audio_volume(void);
+void audio_set_speed(float s);
+float audio_speed(void);
 
 double audio_duration(void);   // seconds (0 while opening)
 double audio_position(void);   // seconds

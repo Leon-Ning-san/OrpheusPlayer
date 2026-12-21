@@ -9,7 +9,9 @@ C_SRCS := \
 	src/draw_text.c \
 	src/lrc.c \
 	src/meta.c \
+	src/onyx_ui.c \
 	src/util.c \
+	src/video.c \
 	desktop_src/desktop_lua.c
 
 S_SRCS := desktop_src/desktop_blobs.S

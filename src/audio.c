@@ -47,6 +47,7 @@ static PlatThread decThread;
 static volatile int thrun = 1;
 static volatile int a_paused = 0;
 static volatile float a_volume = 0.85f;
+static volatile float a_speed  = 1.0f;
 static volatile int a_status = 0;        // 0 idle, 1 opening, 2 ready, 3 failed
 static volatile double a_duration = 0;
 static volatile uint32_t a_rate = OUT_RATE;
@@ -97,6 +98,7 @@ static WAVEHDR whdr[WIN_BUFS];
 static int16_t* wbuf[WIN_BUFS];
 #endif
 static volatile uint64_t total_queued_bytes = 0;
+static volatile uint64_t speed_anchor_bytes = 0;
 static volatile double base_sec = 0;
 
 // ---------------- diagnostics ----------------
@@ -143,7 +145,10 @@ static void push_ring_frame(int16_t l, int16_t r) {
 
 static void push_chunk(const int16_t* chunk, int frames, int channels) {
     if (frames <= 0) return;
-    double step = (double)(a_rate > 0 ? a_rate : OUT_RATE) / (double)OUT_RATE;
+    float spd = a_speed;
+    if (spd < 0.5f) spd = 0.5f;
+    if (spd > 2.0f) spd = 2.0f;
+    double step = (double)(a_rate > 0 ? a_rate : OUT_RATE) * (double)spd / (double)OUT_RATE;
     long need = (long)((double)frames / step) + 8;
     for (int waits = 0; waits < 50 && thrun && (long)ring_free() < need; waits++) {
         if (__atomic_load_n(&cmd_seq, __ATOMIC_SEQ_CST) != cmd_done) return;
@@ -607,6 +612,7 @@ static void wait_cmd_done(void) {
 static void reset_output(double base) {
     base_sec = base;
     __atomic_store_n(&total_queued_bytes, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&speed_anchor_bytes, 0, __ATOMIC_RELEASE);
 #if AUDIO_USE_SDL
     if (sdl_dev) SDL_ClearQueuedAudio(sdl_dev);
 #elif AUDIO_USE_SWITCH
@@ -749,6 +755,29 @@ void audio_set_volume(float v) {
 }
 float audio_volume(void) { return a_volume; }
 
+void audio_set_speed(float s) {
+    if (s < 0.5f) s = 0.5f;
+    if (s > 2.0f) s = 2.0f;
+    if (fabsf(s - a_speed) < 0.005f) return;
+    if (a_status == 2) {
+        double cur = audio_position();
+#if AUDIO_USE_SDL
+        uint32_t queued = sdl_dev ? SDL_GetQueuedAudioSize(sdl_dev) : 0;
+#elif AUDIO_USE_SWITCH
+        uint32_t queued = __atomic_load_n(&sw_queued_bytes, __ATOMIC_ACQUIRE);
+#else
+        uint32_t queued = win_queued_bytes();
+#endif
+        uint64_t played_bytes = __atomic_load_n(&total_queued_bytes, __ATOMIC_ACQUIRE);
+        if (queued < played_bytes) played_bytes -= queued;
+        else played_bytes = 0;
+        base_sec = cur;
+        __atomic_store_n(&speed_anchor_bytes, played_bytes, __ATOMIC_RELEASE);
+    }
+    a_speed = s;
+}
+float audio_speed(void) { return a_speed; }
+
 double audio_duration(void) { return a_duration; }
 uint32_t audio_sample_rate(void) { return a_rate; }
 uint32_t audio_channels(void) { return a_channels; }
@@ -765,7 +794,9 @@ double audio_position(void) {
     uint64_t played_bytes = __atomic_load_n(&total_queued_bytes, __ATOMIC_ACQUIRE);
     if (queued < played_bytes) played_bytes -= queued;
     else played_bytes = 0;
-    double p = base_sec + (double)played_bytes / (4.0 * OUT_RATE);
+    uint64_t anchor = __atomic_load_n(&speed_anchor_bytes, __ATOMIC_ACQUIRE);
+    uint64_t delta_bytes = (played_bytes > anchor) ? (played_bytes - anchor) : 0;
+    double p = base_sec + ((double)delta_bytes / (4.0 * OUT_RATE)) * (double)a_speed;
     if (p < 0) p = 0;
     if (a_duration > 0 && p > a_duration) p = a_duration;
     return p;

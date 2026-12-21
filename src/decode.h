@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include <stddef.h>
 
 #include "dr_wav.h"
 #include "dr_mp3.h"
@@ -39,7 +40,10 @@ int  dec_read(Decoder* d, int16_t* out, int want);
 // seek to source frame index. returns 0 on success
 int  dec_seek(Decoder* d, uint64_t frame);
 void dec_close(Decoder* d);
-int  dec_is_audio(const char* path);              // supported extension?
+int  dec_is_audio(const char* path);              // supported audio extension?
+int  dec_is_video(const char* path);              // supported multi-format video extension?
+int  dec_is_media(const char* path);              // supported audio OR video extension?
+int  dec_find_ffmpeg(char* out, size_t cap);      // locate ffmpeg binary (desktop), returns 1 if found
 int  dec_probe_info(const char* path, double* dur_out, uint32_t* rate_out, uint32_t* ch_out);
 
 #ifdef __cplusplus
