@@ -8,34 +8,34 @@
   </p>
 
   <p>
-    <strong>纯开源现代 Click Wheel 掌机无损音乐播放器 · 接入修复版 TriPlayer 后台音频（<code>v1.3.0</code>）</strong>
+    <strong>纯开源多格式影音与无损音乐播放器 · Onyx Chapters 设计体系（<code>v1.3.0</code>）</strong>
   </p>
 
   <p>
-    <em>iPod 触控转盘 × Material You 三套主题 × 六轴旋屏 × 简洁直线进度条 × 原生 HTTPS 双语歌词 × 修复版 TriPlayer 后台听歌</em>
+    <em>Onyx Chapters 纯黑精密仪表风 × 多格式视频播放与字幕 × 无损音频 × 桌面端 &amp; Switch 横竖屏双适配 × 修复版 TriPlayer 后台听歌</em>
   </p>
 
   <p>
-    <a href="https://github.com/Leon-Ning-san/OrpheusMusicPlayer/releases/latest">
-      <img src="https://img.shields.io/github/v/release/Leon-Ning-san/OrpheusMusicPlayer?style=flat-square&color=2E67F6&label=Release" alt="Latest Release" />
+    <a href="https://github.com/Leon-Ning-san/OrpheusPlayer/releases/latest">
+      <img src="https://img.shields.io/github/v/release/Leon-Ning-san/OrpheusPlayer?style=flat-square&color=17171A&label=Release" alt="Latest Release" />
     </a>
-    <img src="https://img.shields.io/badge/Target-Switch_Homebrew_.nro_+_Fixed_TriPlayer-0F5E4C?style=flat-square" alt="Switch Homebrew" />
-    <img src="https://img.shields.io/badge/Toolchain-devkitA64_%7C_libnx_%7C_C_%2F_C%2B%2B20-1C4EC9?style=flat-square" alt="Toolchain" />
-    <img src="https://img.shields.io/badge/SDK-100%25_Clean--Room_Open--Source-2B453E?style=flat-square" alt="Clean Room" />
+    <img src="https://img.shields.io/badge/Targets-Windows_x64_%7C_macOS_%7C_Linux_%7C_Switch_.nro-2E2E31?style=flat-square" alt="Targets" />
+    <img src="https://img.shields.io/badge/Design-Onyx_Chapters_(DESIGN.md)-000000?style=flat-square" alt="Onyx Chapters" />
+    <img src="https://img.shields.io/badge/SDK-100%25_Clean--Room_Open--Source-3D3C41?style=flat-square" alt="Clean Room" />
     <a href="LICENSE">
-      <img src="https://img.shields.io/github/license/Leon-Ning-san/OrpheusMusicPlayer?style=flat-square" alt="MIT License" />
+      <img src="https://img.shields.io/github/license/Leon-Ning-san/OrpheusPlayer?style=flat-square&color=17171A" alt="MIT License" />
     </a>
   </p>
 
   <p>
     <a href="#界面预览">界面预览</a> ·
+    <a href="#新增特性onyx-chapters-与多格式视频">新增特性</a> ·
     <a href="#核心特性">核心特性</a> ·
     <a href="#已修复的-triplayer-问题">TriPlayer 修复项</a> ·
     <a href="#安装与使用">安装与使用</a> ·
-    <a href="#歌词与在线匹配">歌词匹配</a> ·
-    <a href="#后台听歌与游戏内浮层">后台与浮层</a> ·
     <a href="#按键与触控速查">操作速查</a> ·
-    <a href="docs/USAGE_GUIDE.zh-CN.md">完整详细手册</a>
+    <a href="#从源码构建">源码构建</a> ·
+    <a href="DESIGN.md">DESIGN.md</a>
   </p>
 </div>
 
@@ -43,71 +43,93 @@
 
 > [!NOTE]
 > **独立开源与合规声明**（详见 [DISCLAIMER.zh-CN.md](DISCLAIMER.zh-CN.md) · [triplayer/LICENSE](triplayer/LICENSE)）
-> - **Orpheus** 基于公开开源工具链 `devkitA64`、`libnx`、`dr_libs`、`stb`、`SQLite` 与 `libtesla` 从零编写，并直接接入经 Bug 修复后的 MIT 开源 **TriPlayer**（`sys-triplayer` + `ovl-TriPlayer.ovl`）实现后台播放。
-> - 本项目**不含任何闭源官方 SDK、密钥、系统破解或版权音频资源**，与任何硬件厂商无官方关联。
+> - **Orpheus** 基于公开开源工具链 `MinGW / Clang / SDL2 / devkitA64 / libnx`、`dr_libs`、`stb`、`Lua 5.4`、`SQLite` 与 `libtesla` 从零编写，并在 Switch 端直接接入经 Bug 修复的 MIT 开源 **TriPlayer**（`sys-triplayer` + `ovl-TriPlayer.ovl`）实现后台播放。
+> - 本项目**不含任何闭源官方 SDK、密钥、系统破解或版权音视频资源**，与任何硬件厂商无官方关联。
 
 ---
 
 ## 界面预览
 
-### 竖屏掌机 iPod 模式（`720×1280` · 旋转机身或按 `Y` 键切换）
+### 桌面端 &amp; 移动端 Onyx Chapters 界面（实时多格式视频 · 双语外挂字幕 · 四屏完整架构）
 
-| 冰霜白 · 竖屏曲库与触控转盘 | 冰霜白 · 竖屏沉浸歌词界面 |
-| :---: | :---: |
-| <img src="previews/list_port.png" width="320" alt="竖屏曲库界面" /> | <img src="previews/player_port.png" width="320" alt="竖屏播放界面" /> |
-
-### 横屏双栏模式（`1280×720` · 三套精调主题实时切换）
-
-| 钛空黑 · 沉浸播放与双语歌词 | 青瓷绿 · 曲库与 Click Wheel |
-| :---: | :---: |
-| ![横屏钛空黑播放界面](previews/player_land.png) | ![横屏青瓷绿曲库界面](previews/list_sage.png) |
-
-| 冰霜白 · 横屏默认曲库 |
+| 宽屏 Focus 舞台（`1280×800` · 16:9 实时视频播放 + `.srt` 双语字幕） |
 | :---: |
-| ![横屏冰霜白曲库界面](previews/list_land.png) |
+| ![桌面端 Focus 舞台](previews/desktop_onyx_focus.png) |
+
+| Focus 播放舞台 (`402×874`) | Queue 媒体库与 16:9 海报 | Library 统计与云端插件 | Studio Hue Card 设置页 |
+| :---: | :---: | :---: | :---: |
+| <img src="previews/mobile_onyx_focus.png" width="210" alt="Onyx Focus 舞台" /> | <img src="previews/mobile_onyx_queue.png" width="210" alt="Onyx Queue 媒体库" /> | <img src="previews/mobile_onyx_stats.png" width="210" alt="Onyx 统计与插件" /> | <img src="previews/mobile_onyx_studio.png" width="210" alt="Onyx Studio 卡片" /> |
+
+### Nintendo Switch 掌机端（`1280×720` 横屏双栏 + `720×1280` 竖屏 iPod · Onyx Chapters）
+
+| Switch 横屏曲库（`1280×720` · 16:9 海报列表 + Hue Card + 转盘） | Switch 横屏播放页（`1280×720` · 16:9 舞台 + 点阵音量 + Up Next 队列） |
+| :---: | :---: |
+| ![Switch 横屏曲库](previews/list_land.png) | ![Switch 横屏播放页](previews/player_land.png) |
+
+| Switch 竖屏曲库（`720×1280` · 六轴旋屏 / 按 `Y` 切换） | Switch 竖屏播放页（`720×1280` · 16:9 舞台 + 分段轨道） |
+| :---: | :---: |
+| <img src="previews/list_port.png" width="320" alt="Switch 竖屏曲库" /> | <img src="previews/player_port.png" width="320" alt="Switch 竖屏播放页" /> |
+
+---
+
+## 新增特性：Onyx Chapters 与多格式视频
+
+### 1. Onyx Chapters 设计体系（[DESIGN.md](DESIGN.md) · [`src/onyx_tokens.h`](src/onyx_tokens.h) · [`src/onyx_ui.c`](src/onyx_ui.c)）
+- **统一 Token 优先**：桌面端与 Switch 端共用一套 Token 文件（`src/onyx_tokens.h`）——纯黑 `#000000` 页面底色、四阶炭灰层级（`#000000` / `#17171A` / `#2E2E31` / `#3D3C41`）、纯白 `#FFFFFF` 作为**唯一控件强调色**，全面去除多余阴影、毛玻璃与边框（仅保留底部悬浮 Tab Capsule 1pt 8% 白色细边）。
+- **色彩只来自内容**：每首歌曲或视频均展示真实 16:9 封面/视频帧，无封面时自动生成 7 组高饱和几何 16:9 程序化海报，并由当前播放项驱动三段垂直 **Hue Card** 渐变卡。
+- **标志性精密控件**：分段式 **Notched Rail** 进度条与计数轨、**Dotted Slider** 点阵倍速/音量滑块、88pt 纯白主圆盘 + 58pt 炭灰侧盘、46pt 圆角方键、7 列单色柱状图及底部 144pt 渐隐上的悬浮 **Tab Capsule**。
+- **Switch `1280×720` 横屏专属重构**：顶栏标题与筛选胶囊独立分行零重叠；横屏曲库左侧全高展示 9 行 16:9 海报并由右上角 **Onyx Short Hue Card** 承接正在播放；横屏播放页左侧提供 16:9 舞台大海报、可拖拽点阵音量滑块、全高歌词/单色频谱与全宽分段轨道，右上角切换为 **`UP NEXT · QUEUE`** 下一首预览卡片，彻底消除重复信息。
+
+### 2. 多格式视频导入与实时播放（桌面端 · [`src/video.c`](src/video.c)）
+- **支持 19 种视频格式**：`.mp4`、`.mkv`、`.mov`、`.avi`、`.webm`、`.flv`、`.m4v`、`.wmv`、`.ts`、`.m2ts`、`.mts`、`.mpg`、`.mpeg`、`.ogv`、`.3gp`、`.asf`、`.f4v`、`.vob`、`.rmvb`。
+- **双引擎解码与自动回退**：
+  - **Windows 硬件加速路径**：原生 **Media Foundation**（自动读取 `MF_MT_MINIMUM_DISPLAY_APERTURE` 显示视口裁剪，杜绝非 16 像素对齐视频绿边）。
+  - **通用 FFmpeg 管道回退**：针对特殊封装/编码自动无缝切换（同时作为 macOS / Linux 视频后端），自动兼容完整版 `rawvideo` 与精简版 `image2pipe` 构建，并配合 `-f wav` 通用音频管道。
+- **多方式快捷导入与持久化**：支持多选文件对话框（`+` / `导入视频` 按钮或快捷键 `I`）、多文件/文件夹直接拖入、命令行传参，导入记录自动保存至 `imported_media.cfg`。
+- **影院级播放体验**：列表与置顶 Now Bar 均支持真实 16:9 视频首帧缩略图、主音频时钟同步（无声视频自动切换独立单调时钟）、暂停拖动实时预览帧、**影院全屏模式**（`F` 键或舞台右上展开键）、`0.5×–2.0×` 无漂移倍速，以及自动匹配同目录 **`.srt` / `.vtt` 外挂字幕**。
 
 ---
 
 ## 核心特性
 
-- **经典 Click Wheel × 现代 Material You 交互**
-  - 环形触控转盘滑选曲目与调音，配合全实体手柄操控；全界面统一为**简洁直线进度条**与柔和过渡动画。
-- **原生 `libnx` `audout` 独立直出音频线程（`v1.3.0`）**
-  - 前台 `.nro` 彻底移除 SDL2 音频输出，改用高优先级（`0x2B`）原生 `audout` 与 `4 × 4096` 页对齐缓冲，消除软渲染卡顿导致的杂音与 `+` 退出卡死。
-- **直接接入修复版 `sys-triplayer` 实现无缝后台听歌**
-  - 在 `Orpheus.nro` 听歌时按 `HOME`、`+` 或点击「后台听歌」，自动释放前台 `audout` 并通过 `"tri"` IPC 将歌单、当前曲目、精确进度、音量与模式移交 **`sys-triplayer`**（TID `4200000000000FFF`）。
-  - 游戏中呼出 **`ovl-TriPlayer.ovl`** 随时切歌/暂停/快进退；返回 `Orpheus.nro` 自动接管回前台同步歌词。
-- **无损解码与多源双语歌词**
-  - 前台与后台均支持 **FLAC（含 24-bit）、WAV、AIFF / AIFC、MP3、OGG (Vorbis)**。
-  - 支持外挂 `.lrc` / `.txt`、内嵌标签、SD 卡离线缓存（`sdmc:/Orpheus/lyrics_cache/`）与原生 HTTPS（LRCLIB）在线搜词。
+- **无损音频与多格式视频全兼容**：
+  - **桌面端**：FLAC（含 24-bit）、WAV、AIFF、MP3、OGG、M4A/ALAC、AAC、OPUS、WMA、APE、WV 以及 19 种视频封装格式。
+  - **Switch 端**：前台与后台均支持 FLAC（含 24-bit）、WAV、AIFF / AIFC、MP3、OGG (Vorbis)。
+- **多源双语歌词与外挂字幕**：
+  - 支持本地 `.lrc` / `.txt` / `.srt` / `.vtt`、音频内嵌标签、离线缓存及原生 HTTPS（`lrclib.net`）在线匹配，桌面端搭载物理弹簧双语歌词滚动。
+- **桌面端云端插件中心（Lua 5.4）**：
+  - 位于 Library 页右上角云端切换入口，完整保留外部 Lua 音源歌单浏览、在线搜索、扫码/Cookie 登录、音质切换与一键保存到本地功能。
+- **Switch 原生 `libnx` `audout` + 修复版 `sys-triplayer` 后台听歌**：
+  - 前台独立高优先级（`0x2B`）`audout` 线程（`4 × 4096` 页对齐缓冲），按 `HOME` / `+` 无缝通过 `"tri"` IPC 移交 **`sys-triplayer`**（TID `4200000000000FFF`），游戏内用 **`ovl-TriPlayer.ovl`** 随时控歌。
 
 ---
 
 ## 已修复的 TriPlayer 问题
 
-`v1.3.0` 已移除了原有的自定义后台打包，改为直接接入并修复了 **`tallbl0nde/TriPlayer`** 的多项核心 Bug：
+`v1.3.0` 直接接入并修复了 **`tallbl0nde/TriPlayer`** 的多项核心 Bug：
 
-- **修复进游戏崩溃音频驱动与内存占用过高（Issue `#70`, `#31`, `#39`, `#80`）**：将原版长期占用系统音频渲染器的 `audren` 彻底替换为**按需申请的 `libnx` `audout`（4 × 4096 页对齐缓冲）**，在暂停/停止/休眠时立即释放 `audout` 与高优先读盘权限；同时将静态堆从 `2 MiB` 压降至 **`512 KiB`**（`0x80000`）。
-- **修复现代系统构建与 HOS 19/20/21+ 开机兼容性（Issue `#81`, `#69`）**：修复 `sys-triplayer.json`（改用 `program_id`、39-bit `address_space_type: 3`、关闭 `force_debug`）；移除外部 `minIni`、`mpg123`、`freetype`、`libpng` 依赖，改用无外部库解码器 + `stb_image`。
-- **修复安装插件后部分场景 `R` 键失灵（Issue `#77`）**：移除后台系统模块中错误的 `padConfigureInput` 接管逻辑，默认禁用易引发冲突的全局按键拦截。
-- **修复浮层打开崩溃、空歌单无法播放及无进度拖动（Issue `#71`, `#79`, `#48`, `#50`）**：基于新版 `masagrator/libtesla` 重编 `ovl-TriPlayer.ovl`，解除对 `/switch/TriPlayer/data.sqlite3` 的强制依赖，打开空队列时自动扫描 `sdmc:/music`，修复进度条除零 NaN 问题，新增 `L`/`R` ±10 秒快进退与 `ZL`/`ZR` 调音，并修复 `Quit` 退出后台时的 IPC 等待卡死。
+- **修复进游戏崩溃音频驱动与内存占用过高（Issue `#70`, `#31`, `#39`, `#80`）**：将长期占用的 `audren` 替换为按需申请的 `libnx` `audout`（4 × 4096 页对齐缓冲，暂停/停止/休眠时立即释放），静态堆由 `2 MiB` 压降至 **`512 KiB`**（`0x80000`）。
+- **修复现代系统构建与 HOS 19/20/21+ 开机兼容性（Issue `#81`, `#69`）**：修复 `sys-triplayer.json`（`program_id`、39-bit `address_space_type: 3`、`force_debug: false`），移除外部 `minIni`/`mpg123`/`freetype`/`libpng` 依赖。
+- **修复安装插件后部分场景 `R` 键失灵（Issue `#77`）**：移除后台模块中错误的 `padConfigureInput` 接管逻辑。
+- **修复浮层崩溃、空歌单无法播放及无进度拖动（Issue `#71`, `#79`, `#48`, `#50`）**：基于现代 `masagrator/libtesla` 重编 `ovl-TriPlayer.ovl`，解除数据库强依赖，空队列自动扫描 `sdmc:/music`，修复进度条除零 NaN 并加入 `L`/`R` ±10 秒快进退与 `ZL`/`ZR` 调音。
 
 ---
 
 ## 安装与使用
 
-> 完整步骤与排障说明请看 [**docs/USAGE_GUIDE.zh-CN.md**](docs/USAGE_GUIDE.zh-CN.md)。
+> Switch 端完整部署与排障请看 [**docs/USAGE_GUIDE.zh-CN.md**](docs/USAGE_GUIDE.zh-CN.md)。
 
 ### 1. 下载文件（`v1.3.0`）
 
-前往 [**GitHub Releases (v1.3.0)**](https://github.com/Leon-Ning-san/OrpheusMusicPlayer/releases/latest)：
+前往 [**GitHub Releases (v1.3.0)**](https://github.com/Leon-Ning-san/OrpheusPlayer/releases/latest)：
 
-| 文件名 | 内容说明 | 用途 |
+| 文件名 | 平台 | 用途 |
 | :--- | :--- | :--- |
-| **`Orpheus-v1.3.0-Switch.nro`** | 主播放器程序（`Orpheus.nro`） | 前台转盘、封面、双语歌词及自动接力 TriPlayer |
-| **`TriPlayer-Fixed-v1.3.0-Switch.zip`** | 修复版 `sys-triplayer`（`4200000000000FFF`）+ `ovl-TriPlayer.ovl` | 仅在需要切 `HOME` / 玩游戏时后台听歌才需安装 |
+| **`Orpheus-v1.3.0-Windows-x64.exe`** | Windows 10 / 11 (x64) | 零依赖单文件桌面版（多格式视频导入播放 + 无损音频 + Onyx Chapters UI + Lua 插件） |
+| **`Orpheus-v1.3.0-Switch.nro`** | Nintendo Switch | 掌机端 Onyx Chapters 播放器（横竖屏 16:9 海报 + Click Wheel + 双语歌词 + TriPlayer 接力） |
+| **`TriPlayer-Fixed-v1.3.0-Switch.zip`** | Nintendo Switch | 修复版 `sys-triplayer`（`4200000000000FFF`）+ `ovl-TriPlayer.ovl`（仅需后台听歌时安装） |
 
-### 2. 部署到 SD 卡
+### 2. Switch 部署到 SD 卡
 
 1. 将 `Orpheus-v1.3.0-Switch.nro` 重命名为 `Orpheus.nro`，复制到：
    ```text
@@ -123,33 +145,24 @@
    └── switch/.overlays/
        └── ovl-TriPlayer.ovl
    ```
-3. **完全重启 Switch 进入 Atmosphère**（若之前装过旧版 `sys-sirene` `4200000000051234` 或未修复版 TriPlayer，请先删干净旧目录再重启）。
-4. 音乐放到 `sdmc:/music/`，在 Homebrew Menu 启动 **Orpheus** 即可。
-
----
-
-## 歌词匹配
-
-严格按以下顺序查找歌词：
-1. 本地外挂 `.lrc` / 同目录带时间轴 `.txt`（同目录、`lyrics/`、`sdmc:/music/lyrics/`、`sdmc:/Orpheus/lyrics/` 等）；
-2. 音频内嵌歌词（ID3v2、FLAC/OGG Vorbis、WAV、M4A、APEv2）；
-3. 离线缓存：`sdmc:/Orpheus/lyrics_cache/`；
-4. 联网时独立线程原生 HTTPS 查询 `lrclib.net`。
-
----
-
-## 后台听歌与游戏内浮层
-
-- **在 `Orpheus.nro` 中**：点击右上角 **`后台:开`** / **`后台听歌`**：
-  - `A`：立即移交当前歌单与进度给 `sys-triplayer` 并退出主程序；
-  - `Y`：开关 `HOME` / `+` 自动后台接力；
-  - `X`：立即停止 `sys-triplayer` 后台播放。
-- **游戏内浮层（`ovl-TriPlayer.ovl`）**：按 `L + ↓ + 右摇杆按下` 呼出 Tesla → **`TriPlayer`**：
-  - 播放/暂停、上下曲、`L`/`R`（快退/快进 10 秒）、`ZL`/`ZR`（音量 ±5%）、循环/随机切换及 `Stop Sysmodule`。
+3. **完全重启 Switch 进入 Atmosphère**，将音乐放入 `sdmc:/music/`，在 Homebrew Menu 启动 **Orpheus** 即可。
 
 ---
 
 ## 按键与触控速查
+
+### 桌面端（Windows / macOS / Linux）
+
+| 快捷键 / 操作 | 功能 |
+| :--- | :--- |
+| **`I`** 或点击 **`+` / 导入视频** / 拖放文件 | 导入多格式视频、音频、目录或 `.srt`/`.vtt`/`.lrc` 字幕歌词 |
+| **`Space`** | 播放 / 暂停 |
+| **`F`** 或点击舞台右上角展开键 | 切换影院全屏模式（`Esc` 退出） |
+| **`←` / `→`** | 上一首 / 下一首 |
+| **`↑` / `↓`** | 音量 ±5% |
+| **拖动分段轨道 / 点阵滑块** | 快进定位，或调节播放倍速（`0.5×–2.0×`）/ 音量 |
+
+### Nintendo Switch 端
 
 | 按键 | 曲库列表页 | 沉浸播放 / 歌词页 |
 | :--- | :--- | :--- |
@@ -158,9 +171,9 @@
 | **左摇杆 `←` / `→`** | — | 快退 -10 秒 / 快进 +10 秒 |
 | **`A`** | 播放 / 暂停 | 播放 / 暂停 |
 | **`L` / `R` 或 `←` / `→`** | 上一曲 / 下一曲 | 上一曲 / 下一曲 |
-| **`X`** | 进入播放与全屏双语歌词 | 返回曲库 |
-| **`Y`** | 切换竖屏 / 横屏 | 切换横竖屏 |
-| **`ZL` / `ZR`** | 收藏红心 / 切换主题 | 收藏红心 / 切换主题 |
+| **`X`** | 进入全屏播放与双语歌词 | 返回曲库 |
+| **`Y`** | 切换竖屏（`720×1280`）/ 横屏（`1280×720`） | 切换横竖屏 |
+| **`ZL` / `ZR`** | 收藏 / 切换 Onyx Dark &amp; Light 主题 | 收藏 / 切换主题 |
 | **`-`** | 软键盘搜歌 | 搜索曲库 |
 | **`+` / `HOME`** | 退出 / 自动移交 `sys-triplayer` | 同左 |
 
@@ -168,11 +181,20 @@
 
 ## 从源码构建
 
+### 桌面端（Windows MinGW / macOS / Linux）
+
+```bash
+# 生成 Orpheus.exe (Windows) 或 Orpheus (macOS / Linux)
+make -f Makefile.desktop
+```
+
+### Nintendo Switch（`devkitA64`）
+
 ```bash
 export DEVKITPRO=/opt/devkitpro
 export PATH="$DEVKITPRO/tools/bin:$DEVKITPRO/devkitA64/bin:$PATH"
 
-# 1. Orpheus 主程序
+# 1. Orpheus 主程序 (.nro)
 make clean && make -j$(nproc)
 
 # 2. 修复版 TriPlayer 后台模块与浮层（需将 libtesla 置于 triplayer/Overlay/libs/libTesla）
